@@ -1,0 +1,92 @@
+// Smoke test for the production build (run `npm run build` first).
+// Usage: node scripts/smoke-test.mjs
+// Does NOT write photos to Supabase and does NOT run the cleanup job.
+import { spawn, execFileSync } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const port = 3111;
+const base = `http://localhost:${port}`;
+const pinHash = execFileSync("node", ["scripts/hash-pin.mjs", "4242"]).toString().trim();
+const server = spawn("node", ["node_modules/next/dist/bin/next", "start", "-p", String(port)], {
+  env: { ...process.env, KIOSK_PIN_HASH: pinHash, KIOSK_AUTH_ENABLED: "true" },
+  stdio: "ignore",
+});
+
+const results = [];
+const check = (name, ok, detail = "") => results.push({ name, ok: Boolean(ok), detail });
+const call = (method, path, { headers = {}, body } = {}) =>
+  fetch(`${base}${path}`, { method, headers, body, redirect: "manual" });
+
+try {
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      if ((await call("GET", "/")).status === 200) break;
+    } catch {}
+    await sleep(500);
+  }
+
+  const origin = { Origin: base };
+  const json = { ...origin, "Content-Type": "application/json" };
+
+  for (const path of ["/", "/setup", "/capture"]) {
+    check(`GET ${path} = 200`, (await call("GET", path)).status === 200);
+  }
+
+  check("Session without cookie is unauthenticated", (await (await call("GET", "/api/kiosk/session")).json()).authenticated === false);
+  check("Upload without cookie -> 401", (await call("POST", "/api/photos", { headers: { ...origin, "Content-Type": "text/plain" }, body: "x" })).status === 401);
+  check("Upload without Origin -> 403", (await call("POST", "/api/photos", { headers: { "Content-Type": "text/plain" }, body: "x" })).status === 403);
+  check("Login wrong PIN -> 401", (await call("POST", "/api/kiosk/session", { headers: json, body: '{"pin":"0000"}' })).status === 401);
+  check("Login without Origin -> 403", (await call("POST", "/api/kiosk/session", { headers: { "Content-Type": "application/json" }, body: '{"pin":"4242"}' })).status === 403);
+
+  const login = await call("POST", "/api/kiosk/session", { headers: json, body: '{"pin":"4242"}' });
+  const setCookie = login.headers.get("set-cookie") ?? "";
+  check("Login correct PIN -> 200 + HttpOnly cookie", login.status === 200 && /HttpOnly/i.test(setCookie) && /SameSite=strict/i.test(setCookie));
+  const cookie = setCookie.split(";")[0];
+
+  check("Session with cookie is authenticated", (await (await call("GET", "/api/kiosk/session", { headers: { Cookie: cookie } })).json()).authenticated === true);
+  const tampered = cookie.slice(0, -1) + (cookie.endsWith("0") ? "1" : "0");
+  check("Tampered cookie rejected", (await (await call("GET", "/api/kiosk/session", { headers: { Cookie: tampered } })).json()).authenticated === false);
+  check("Expired cookie rejected", (await (await call("GET", "/api/kiosk/session", { headers: { Cookie: "kiosk_session=1.deadbeef" } })).json()).authenticated === false);
+
+  const authed = { ...origin, Cookie: cookie, "Content-Type": "text/plain" };
+  const bad = await call("POST", "/api/photos", { headers: authed, body: "not-multipart" });
+  check("Authed upload passes auth, bad body -> 400 (no write)", bad.status === 400, `status ${bad.status}`);
+
+  const form = new FormData();
+  form.append("image", new Blob([Buffer.from("not a jpeg at all")], { type: "image/jpeg" }), "x.jpg");
+  const fake = await call("POST", "/api/photos", { headers: { ...origin, Cookie: cookie }, body: form });
+  check("Fake JPEG (bad magic bytes) -> 400 (no write)", fake.status === 400, `status ${fake.status}`);
+
+  const big = new FormData();
+  big.append("image", new Blob([Buffer.alloc(1_048_577, 0xff)], { type: "image/jpeg" }), "x.jpg");
+  const oversize = await call("POST", "/api/photos", { headers: { ...origin, Cookie: cookie }, body: big });
+  check("Oversize file -> 413 (no write)", oversize.status === 413, `status ${oversize.status}`);
+
+  check("/p/<bad slug> -> 404", (await call("GET", "/p/abc")).status === 404);
+  check("Cron without secret -> 401", (await call("GET", "/api/cron/cleanup")).status === 401);
+  check("Cron wrong secret -> 401", (await call("GET", "/api/cron/cleanup", { headers: { Authorization: "Bearer wrong" } })).status === 401);
+  check("Archive route blocks foreign origin -> 403", (await call("POST", "/api/photos/archive", { headers: { Origin: "https://evil.example" }, body: "x" })).status === 403);
+
+  const t1 = performance.now();
+  const h1 = await call("GET", "/api/health");
+  const d1 = performance.now() - t1;
+  const t2 = performance.now();
+  const h2 = await call("GET", "/api/health");
+  const d2 = performance.now() - t2;
+  check("Health ok (Supabase reachable)", h1.status === 200 && h2.status === 200, `1st ${d1 | 0}ms, cached 2nd ${d2 | 0}ms`);
+
+  // Brute-force throttle: 5 failures already allowed per IP/10 min; the 6th must be 429.
+  let last = 0;
+  for (let i = 0; i < 6; i += 1) last = (await call("POST", "/api/kiosk/session", { headers: json, body: '{"pin":"9999"}' })).status;
+  check("Login brute-force throttled -> 429", last === 429, `status ${last}`);
+} finally {
+  server.kill();
+  if (process.platform === "win32") {
+    try { execFileSync("taskkill", ["/PID", String(server.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
+  }
+}
+
+for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}${r.detail ? `  (${r.detail})` : ""}`);
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed}/${results.length} passed`);
+process.exit(failed ? 1 : 0);

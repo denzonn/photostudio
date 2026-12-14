@@ -1,0 +1,92 @@
+import "server-only";
+
+import { getEventId } from "@/lib/config/event";
+import { PHOTOS_BUCKET } from "@/lib/photos/constants";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+
+const DELETE_BATCH_SIZE = 100;
+const MAX_EXPIRED_ROUNDS = 20;
+const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
+const ORPHAN_LOOKUP_CHUNK = 100;
+
+export interface CleanupSummary {
+  deleted: number;
+  orphans: number;
+}
+
+/**
+ * Deletes expired photos (storage objects + DB rows) and removes orphaned storage
+ * objects older than 1 hour that have no matching metadata row.
+ * Also serves as a daily keep-alive so the free Supabase project is not paused.
+ */
+export async function runPhotoCleanup(): Promise<CleanupSummary> {
+  const supabase = createSupabaseAdminClient();
+  let deleted = 0;
+
+  for (let round = 0; round < MAX_EXPIRED_ROUNDS; round += 1) {
+    const { data: expired, error } = await supabase
+      .from("photos")
+      .select("id,storage_path")
+      .lte("expires_at", new Date().toISOString())
+      .limit(DELETE_BATCH_SIZE);
+
+    if (error) throw new Error(error.message);
+    if (!expired || expired.length === 0) break;
+
+    const { error: removeError } = await supabase.storage
+      .from(PHOTOS_BUCKET)
+      .remove(expired.map((photo) => photo.storage_path));
+    if (removeError) throw new Error(removeError.message);
+
+    const { error: deleteError } = await supabase
+      .from("photos")
+      .delete()
+      .in("id", expired.map((photo) => photo.id));
+    if (deleteError) throw new Error(deleteError.message);
+
+    deleted += expired.length;
+    if (expired.length < DELETE_BATCH_SIZE) break;
+  }
+
+  const orphans = await removeOrphanedObjects(supabase);
+  return { deleted, orphans };
+}
+
+async function removeOrphanedObjects(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+): Promise<number> {
+  const eventId = getEventId();
+  if (!eventId) return 0;
+
+  const { data: objects, error: listError } = await supabase.storage
+    .from(PHOTOS_BUCKET)
+    .list(eventId, { limit: 1000, sortBy: { column: "created_at", order: "asc" } });
+
+  if (listError || !objects?.length) return 0;
+
+  const cutoff = Date.now() - ORPHAN_MIN_AGE_MS;
+  const candidatePaths = objects
+    .filter((object) => object.created_at && Date.parse(object.created_at) < cutoff)
+    .map((object) => `${eventId}/${object.name}`);
+
+  let orphans = 0;
+  // Query in small chunks so PostgREST `.in(...)` stays well below URL length limits.
+  for (let offset = 0; offset < candidatePaths.length; offset += ORPHAN_LOOKUP_CHUNK) {
+    const chunk = candidatePaths.slice(offset, offset + ORPHAN_LOOKUP_CHUNK);
+    const { data: known, error: knownError } = await supabase
+      .from("photos")
+      .select("storage_path")
+      .in("storage_path", chunk);
+
+    if (knownError) continue;
+
+    const knownPaths = new Set((known ?? []).map((row) => row.storage_path));
+    const orphanPaths = chunk.filter((path) => !knownPaths.has(path));
+    if (orphanPaths.length === 0) continue;
+
+    const { error: removeError } = await supabase.storage.from(PHOTOS_BUCKET).remove(orphanPaths);
+    if (!removeError) orphans += orphanPaths.length;
+  }
+
+  return orphans;
+}
