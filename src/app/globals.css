@@ -900,7 +900,11 @@ h1 em {
 }
 
 .capture-review-frame > img {
+  position: absolute;
+  inset: 0;
   z-index: 1;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
 
@@ -967,30 +971,6 @@ h1 em {
   z-index: 0;
   background-position: center;
   background-size: cover;
-}
-
-.capture-frame-slot-1 {
-  top: 28.65%;
-  left: 44.44%;
-  width: 62.96%;
-  height: 22.4%;
-  transform: translate(-50%, -50%) rotate(-5.3deg);
-}
-
-.capture-frame-slot-2 {
-  top: 50%;
-  left: 56.48%;
-  width: 63.89%;
-  height: 23.96%;
-  transform: translate(-50%, -50%) rotate(4deg);
-}
-
-.capture-frame-slot-3 {
-  top: 73.44%;
-  left: 49.07%;
-  width: 63.89%;
-  height: 23.96%;
-  transform: translate(-50%, -50%) rotate(-2deg);
 }
 
 .capture-api-retry {

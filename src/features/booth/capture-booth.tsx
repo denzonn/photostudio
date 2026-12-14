@@ -1,9 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CAMERA_STORAGE_KEY, MIRROR_STORAGE_KEY } from "@/lib/client/storage-keys";
+import { fetchTemplates, getSelectedTemplateId } from "@/lib/templates/client";
+import type { PhotoTemplate } from "@/lib/templates/model";
 import {
   createQrDataUrl,
   resolveShareLink,
@@ -13,18 +14,60 @@ import {
 import { captureFrame, composeCollage } from "./collage";
 import PhotoPreviewModal from "./components/photo-preview-modal";
 import QrModal from "./components/qr-modal";
-import { FRAME_SRC, LOCAL_ARCHIVE_ENABLED, PHOTO_SLOTS } from "./constants";
+import { LOCAL_ARCHIVE_ENABLED } from "./constants";
 import type { ArchiveStatus, BoothStage, BoothStatus, Shot, UploadStatus } from "./types";
 
-const createEmptyShots = (): Shot[] => PHOTO_SLOTS.map(() => null);
+/** Loads the template chosen in /setup, then renders the booth for it. */
+export default function CaptureBoothLoader() {
+  const [template, setTemplate] = useState<PhotoTemplate | null>(null);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    const selectedId = getSelectedTemplateId();
+    fetchTemplates()
+      .then((templates) => {
+        if (cancelled) return;
+        const found = templates.find((item) => item.id === selectedId);
+        if (found) setTemplate(found);
+        else setErrorMessage("Template yang dipilih sudah tidak tersedia. Pilih template lain di setup.");
+      })
+      .catch(() => {
+        if (!cancelled) setErrorMessage("Template tidak dapat dimuat. Periksa koneksi internet, lalu coba lagi.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (template) return <CaptureBooth template={template} />;
+
+  return (
+    <main className="capture-shell">
+      <div className="kiosk-gate">
+        {errorMessage ? (
+          <div className="kiosk-gate-form">
+            <p className="camera-error" role="alert">{errorMessage}</p>
+            <Link className="button button-primary" href="/setup">Kembali ke setup</Link>
+          </div>
+        ) : (
+          <p className="kiosk-gate-status" role="status">Memuat template…</p>
+        )}
+      </div>
+    </main>
+  );
+}
 
 /**
- * Photo session orchestrator: camera -> 3 shots -> collage -> upload -> QR.
+ * Photo session orchestrator: camera -> one shot per template slot -> collage -> upload -> QR.
  *
  * Async work (upload, archive, QR) is tagged with an incrementing request id kept in a ref.
  * Whenever the session changes (retake, reset) the id is bumped so late responses are ignored.
  */
-export default function CaptureBooth() {
+function CaptureBooth({ template }: { template: PhotoTemplate }) {
+  const slotCount = template.slots.length;
+  const createEmptyShots = (): Shot[] => template.slots.map(() => null);
+
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
@@ -234,12 +277,12 @@ export default function CaptureBooth() {
 
   async function prepareDownload() {
     const completedPhotos = photosRef.current.filter((photo): photo is string => photo !== null);
-    if (completedPhotos.length !== PHOTO_SLOTS.length) return;
+    if (completedPhotos.length !== slotCount) return;
 
     setIsComposing(true);
     setErrorMessage("");
     try {
-      const collage = await composeCollage(completedPhotos, LOCAL_ARCHIVE_ENABLED);
+      const collage = await composeCollage(completedPhotos, template, LOCAL_ARCHIVE_ENABLED);
       setHasPreparedCollage(true);
       setUploadBlob(collage.uploadBlob);
       setArchiveStatus(LOCAL_ARCHIVE_ENABLED ? (collage.archiveBlob ? "saving" : "error") : "idle");
@@ -370,7 +413,7 @@ export default function CaptureBooth() {
         ? `Ambil ulang foto ${currentShot + 1}`
         : photos[currentShot]
           ? `Ulangi foto ${currentShot + 1}`
-          : `Ambil foto ${currentShot + 1} dari ${PHOTO_SLOTS.length}`;
+          : `Ambil foto ${currentShot + 1} dari ${slotCount}`;
 
   return (
     <main className="capture-shell">
@@ -446,8 +489,8 @@ export default function CaptureBooth() {
                   </div>
                 </div>
                 <div className="capture-controls">
-                  <span className="capture-progress">{completedCount} dari {PHOTO_SLOTS.length} foto</span>
-                  {completedCount === PHOTO_SLOTS.length && !isRetakingShot ? (
+                  <span className="capture-progress">{completedCount} dari {slotCount} foto</span>
+                  {completedCount === slotCount && !isRetakingShot ? (
                     hasPreparedCollage ? (
                       <button
                         className="button button-secondary capture-action"
@@ -488,27 +531,28 @@ export default function CaptureBooth() {
       ) : (
         <section className="capture-review-layout" aria-labelledby="capture-review-title">
           <div className="capture-review-art">
-            <div className="capture-review-frame">
+            <div
+              className="capture-review-frame"
+              style={{ aspectRatio: `${template.width} / ${template.height}` }}
+            >
               {photos.map((photo, index) => (
                 <div
-                  className={`capture-frame-slot capture-frame-slot-${index + 1}`}
+                  className="capture-frame-slot"
                   key={index}
-                  style={photo ? { backgroundImage: `url("${photo}")` } : undefined}
+                  style={{
+                    ...slotStyle(template.slots[index]),
+                    ...(photo ? { backgroundImage: `url("${photo}")` } : {}),
+                  }}
                 />
               ))}
-              <Image
-                src={FRAME_SRC}
-                alt="Kolase foto dengan frame acara"
-                fill
-                priority
-                sizes="(max-width: 980px) 32vh, 38vh"
-              />
+              {/* eslint-disable-next-line @next/next/no-img-element -- frames may come from Supabase Storage */}
+              <img src={template.frameUrl} alt="Kolase foto dengan frame acara" />
             </div>
           </div>
           <div className="capture-review-panel">
             <p className="section-kicker">PRATINJAU HASIL</p>
             <h1 id="capture-review-title" className="setup-title">Sesi foto selesai.</h1>
-            <p className="capture-review-note">Tiga jepretan siap dibagikan.</p>
+            <p className="capture-review-note">{slotCount} jepretan siap dibagikan.</p>
             {archiveStatus === "error" && archiveMessage && (
               <p className="capture-archive-state is-error" role="alert">{archiveMessage}</p>
             )}
@@ -555,4 +599,15 @@ export default function CaptureBooth() {
       )}
     </main>
   );
+}
+
+/** Positions a review-preview slot with percentages taken from the template. */
+function slotStyle(slot: PhotoTemplate["slots"][number]): CSSProperties {
+  return {
+    left: `${slot.cx * 100}%`,
+    top: `${slot.cy * 100}%`,
+    width: `${slot.w * 100}%`,
+    height: `${slot.h * 100}%`,
+    transform: `translate(-50%, -50%) rotate(${slot.rotation}deg)`,
+  };
 }

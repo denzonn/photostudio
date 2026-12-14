@@ -1,15 +1,11 @@
-import {
-  COLLAGE_HEIGHT,
-  COLLAGE_WIDTH,
-  FRAME_SRC,
-  MAX_UPLOAD_BYTES,
-  PHOTO_SLOTS,
-  type PhotoSlot,
-} from "./constants";
+import type { PhotoTemplate, TemplateSlot } from "@/lib/templates/model";
+import { MAX_UPLOAD_BYTES } from "./constants";
 
 function openImage(source: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new window.Image();
+    // Uploaded frames live on Supabase Storage; without CORS the canvas could not be exported.
+    image.crossOrigin = "anonymous";
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error("Gambar tidak dapat dimuat."));
     image.src = source;
@@ -17,13 +13,20 @@ function openImage(source: string): Promise<HTMLImageElement> {
 }
 
 /** Draws `image` cropped to cover `slot` (center-crop), rotated around the slot center. */
-function drawPhoto(context: CanvasRenderingContext2D, image: HTMLImageElement, slot: PhotoSlot) {
-  const scale = Math.max(slot.width / image.width, slot.height / image.height);
+function drawPhoto(
+  context: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  slot: TemplateSlot,
+  frame: { width: number; height: number },
+) {
+  const slotWidth = slot.w * frame.width;
+  const slotHeight = slot.h * frame.height;
+  const scale = Math.max(slotWidth / image.width, slotHeight / image.height);
   const width = image.width * scale;
   const height = image.height * scale;
 
   context.save();
-  context.translate(slot.centerX, slot.centerY);
+  context.translate(slot.cx * frame.width, slot.cy * frame.height);
   context.rotate((slot.rotation * Math.PI) / 180);
   context.drawImage(image, -width / 2, -height / 2, width, height);
   context.restore();
@@ -58,25 +61,29 @@ export interface Collage {
 }
 
 /**
- * Composes the three photos + frame into one collage and encodes it.
+ * Composes the photos (one per template slot) + frame into one collage and encodes it.
  * Upload copy: quality ladder, then a 75% downscale fallback so it always fits the bucket limit.
  */
-export async function composeCollage(photos: string[], includeArchive: boolean): Promise<Collage> {
+export async function composeCollage(
+  photos: string[],
+  template: PhotoTemplate,
+  includeArchive: boolean,
+): Promise<Collage> {
   const [photoImages, frame] = await Promise.all([
     Promise.all(photos.map(openImage)),
-    openImage(FRAME_SRC),
+    openImage(template.frameUrl),
   ]);
 
   const canvas = document.createElement("canvas");
-  canvas.width = COLLAGE_WIDTH;
-  canvas.height = COLLAGE_HEIGHT;
+  canvas.width = template.width;
+  canvas.height = template.height;
 
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Kolase tidak dapat disiapkan di browser ini.");
 
   context.fillStyle = "#eee7db";
   context.fillRect(0, 0, canvas.width, canvas.height);
-  photoImages.forEach((image, index) => drawPhoto(context, image, PHOTO_SLOTS[index]));
+  photoImages.forEach((image, index) => drawPhoto(context, image, template.slots[index], canvas));
   context.drawImage(frame, 0, 0, canvas.width, canvas.height);
 
   const uploadBlob =
