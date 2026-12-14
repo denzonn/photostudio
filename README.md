@@ -33,12 +33,13 @@ Respons sehat: `{"status":"ok","database":"connected","event":"active","storage"
 | `npm run lint` | ESLint |
 | `npx tsc --noEmit` | Type-check |
 | `node scripts/smoke-test.mjs` | Uji integrasi di build produksi (butuh `npm run build` dulu; tidak menulis foto) |
-| `node scripts/hash-pin.mjs <PIN>` | Membuat nilai `KIOSK_PIN_HASH` |
+| `node scripts/hash-pin.mjs <PIN>` | Membuat nilai `KIOSK_PIN_HASH` / `ADMIN_PIN_HASH` |
 
 ## Alur pengguna
 
 ```
-/  ->  /setup (pilih & kunci kamera)  ->  /capture (3 foto -> kolase -> upload -> QR)
+/  ->  /setup (pilih template & kunci kamera)  ->  /capture (1 foto per slot -> kolase -> upload -> QR)
+/master (PIN admin)  ->  upload frame PNG + atur posisi foto
 ```
 
 QR berisi `https://<domain>/p/<slug>`; saat dipindai, server membuat signed URL baru dan
@@ -53,7 +54,8 @@ src/
     capture/ setup/ p/    Halaman & link publik
   features/               Kode UI per fitur (client components)
     booth/                Sesi foto: kamera, kolase, upload, QR
-    setup/                Pemilihan kamera
+    setup/                Pemilihan template & kamera
+    master/               Upload template + editor posisi foto
     kiosk/                Gerbang PIN kiosk
   lib/                    Logika bersama, tanpa UI
     photos/               Aturan domain foto (akses, kuota, slug, konstanta)

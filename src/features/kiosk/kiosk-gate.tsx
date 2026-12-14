@@ -3,11 +3,20 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 /**
- * Optional PIN gate wrapping `/setup` and `/capture`.
- * Controlled server-side by `KIOSK_AUTH_ENABLED`: when disabled, `/api/kiosk/session`
- * immediately reports `authenticated: true` and renders `children`.
+ * PIN gate. Default: the optional kiosk gate for `/setup` and `/capture` (controlled server-side
+ * by `KIOSK_AUTH_ENABLED`). With `endpoint="/api/admin/session"` it guards `/master`.
  */
-export default function KioskGate({ children }: { children: ReactNode }) {
+export default function KioskGate({
+  children,
+  endpoint = "/api/kiosk/session",
+  label = "PIN operator kiosk",
+  submitText = "Buka kiosk",
+}: {
+  children: ReactNode;
+  endpoint?: string;
+  label?: string;
+  submitText?: string;
+}) {
   const [state, setState] = useState<"checking" | "locked" | "open">("checking");
   const [pin, setPin] = useState("");
   const [message, setMessage] = useState("");
@@ -15,7 +24,7 @@ export default function KioskGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/kiosk/session", { cache: "no-store" })
+    fetch(endpoint, { cache: "no-store" })
       .then((response) => response.json())
       .then((result: { authenticated?: boolean }) => {
         if (!cancelled) setState(result.authenticated ? "open" : "locked");
@@ -23,13 +32,13 @@ export default function KioskGate({ children }: { children: ReactNode }) {
       .catch(() => {
         if (!cancelled) {
           setState("locked");
-          setMessage("Tidak dapat memeriksa sesi kiosk. Periksa koneksi internet.");
+          setMessage("Tidak dapat memeriksa sesi. Periksa koneksi internet.");
         }
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [endpoint]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -37,7 +46,7 @@ export default function KioskGate({ children }: { children: ReactNode }) {
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch("/api/kiosk/session", {
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pin }),
@@ -58,7 +67,7 @@ export default function KioskGate({ children }: { children: ReactNode }) {
   if (state === "checking") {
     return (
       <div className="kiosk-gate">
-        <p className="kiosk-gate-status" role="status">Memeriksa sesi kiosk…</p>
+        <p className="kiosk-gate-status" role="status">Memeriksa sesi…</p>
       </div>
     );
   }
@@ -66,7 +75,7 @@ export default function KioskGate({ children }: { children: ReactNode }) {
   return (
     <div className="kiosk-gate">
       <form className="kiosk-gate-form" onSubmit={submit}>
-        <label className="field-label" htmlFor="kiosk-pin">PIN operator kiosk</label>
+        <label className="field-label" htmlFor="kiosk-pin">{label}</label>
         <input
           id="kiosk-pin"
           className="kiosk-gate-input"
@@ -77,7 +86,7 @@ export default function KioskGate({ children }: { children: ReactNode }) {
           onChange={(event) => setPin(event.target.value)}
         />
         <button className="button button-primary" type="submit" disabled={busy || pin.length === 0}>
-          {busy ? "Memeriksa…" : "Buka kiosk"}
+          {busy ? "Memeriksa…" : submitText}
         </button>
         {message && <p className="camera-error" role="alert">{message}</p>}
       </form>

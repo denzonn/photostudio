@@ -14,6 +14,12 @@ Endpoint yang mengubah data (`POST`) mewajibkan header `Origin` sama dengan `Hos
 | `GET /api/photos/[slug]/download` | – | 302 ke signed URL yang memaksa unduhan (5 mnt) |
 | `POST /api/photos/archive` | localhost saja | Simpan salinan HQ ke `archive_photo/` |
 | `GET /api/cron/cleanup` | `Bearer CRON_SECRET` | Hapus foto kedaluwarsa + objek yatim |
+| `GET /api/admin/session` | – | Apakah sesi admin (`/master`) valid |
+| `POST /api/admin/session` | same-origin | Login PIN admin (`ADMIN_PIN_HASH`), set cookie `admin_session` (2 jam) |
+| `GET /api/templates` | – | Daftar template: bawaan dulu, lalu hasil upload |
+| `POST /api/templates` | same-origin + sesi admin | Upload template baru (multipart) |
+| `PATCH /api/templates/[id]` | same-origin + sesi admin | Ubah nama/slot |
+| `DELETE /api/templates/[id]` | same-origin + sesi admin | Hapus template + file frame |
 
 \* Sesi kiosk hanya diperiksa jika `KIOSK_AUTH_ENABLED=true`.
 
@@ -59,6 +65,27 @@ Body: `{ "pin": "1234" }`. Sukses `200 {"authenticated":true}` + cookie `kiosk_s
 | 429 | > 20 upload per menit | ya |
 | 502 | Storage/DB menolak penyimpanan | ya |
 | 503 | Konfigurasi/DB tidak tersedia | ya |
+
+## Template
+
+`GET /api/templates` → `{ templates: [{ id, name, frameUrl, width, height, slots, builtin }] }`.
+Template bawaan (`builtin-natal-2026`) selalu ada; jika DB gagal, hanya template bawaan yang dikembalikan.
+
+Slot = pecahan ukuran frame: `{ cx, cy, w, h, rotation }` (`cx`,`w` terhadap lebar; `cy`,`h` terhadap
+tinggi; `rotation` derajat searah jarum jam). Batas: 1–6 slot, `cx,cy ∈ [0,1]`, `w,h ∈ [0.01,1.5]`,
+`rotation ∈ [-180,180]`.
+
+`POST /api/templates` (multipart): `name` (1–80 karakter), `slots` (JSON), `frame` (PNG ≤ 5 MiB,
+300–3000 px per sisi; signature dan ukuran dibaca dari header PNG). `PATCH` menerima JSON `{ name?, slots? }`.
+
+| Status | Arti |
+| --- | --- |
+| 400 | Data tidak valid, bukan PNG, atau mengubah/menghapus template bawaan |
+| 401 | Sesi admin tidak valid |
+| 403 | Bukan same-origin |
+| 404 | Template tidak ditemukan |
+| 413 | Frame > 5 MiB |
+| 502 / 503 | Storage/DB menolak atau tidak tersedia; `503` juga jika `ADMIN_PIN_HASH` belum diset |
 
 ## `GET /p/[slug]` dan turunannya
 

@@ -9,6 +9,9 @@
    supabase db push
    ```
    Migration membuat tabel `events`/`photos`, mengaktifkan RLS, membuat bucket `photos` (private, 1 MiB) dan satu event awal.
+   Migration `202612150001_templates.sql` menambah tabel `templates` dan bucket `templates` (public, PNG, 5 MiB)
+   untuk halaman `/master`. Project yang sudah berjalan cukup `supabase db push` lagi, atau jalankan isi file
+   tersebut di SQL Editor.
 3. Ambil UUID event aktif (SQL Editor): `select id, name, retention_days, max_photos from public.events where is_active;`
 4. Ambil kunci di *Project Settings → API Keys*: **Project URL** dan **service_role / secret key**.
 
@@ -25,9 +28,10 @@ Set di Vercel (*Settings → Environment Variables*, Production + Preview) dan d
 | `CRON_SECRET` | ✅ prod | String acak ≥ 32 karakter; dikirim Vercel sebagai Bearer ke cron |
 | `KIOSK_AUTH_ENABLED` | – | `true` untuk mewajibkan PIN kiosk. Default nonaktif. |
 | `KIOSK_PIN_HASH` | jika PIN aktif | Buat dengan `node scripts/hash-pin.mjs <PIN>` |
-| `SESSION_SECRET` | jika PIN aktif | String acak ≥ 32 karakter untuk menandatangani cookie |
+| `SESSION_SECRET` | jika PIN aktif / `/master` dipakai | String acak ≥ 32 karakter untuk menandatangani cookie |
+| `ADMIN_PIN_HASH` | untuk `/master` | PIN admin halaman master template. Buat dengan `node scripts/hash-pin.mjs <PIN>`. Kosong = `/master` tidak bisa dipakai. |
 | `NEXT_PUBLIC_LOCAL_ARCHIVE_ENABLED` | – | Jangan set di Vercel. `true` hanya untuk server lokal sendiri. |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `ADMIN_PIN_HASH`, `NEXT_PUBLIC_APP_URL` | – | Belum dipakai kode (dicadangkan). |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_URL` | – | Belum dipakai kode (dicadangkan). |
 
 Membuat string acak: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 

@@ -7,8 +7,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 const port = 3111;
 const base = `http://localhost:${port}`;
 const pinHash = execFileSync("node", ["scripts/hash-pin.mjs", "4242"]).toString().trim();
+const adminPinHash = execFileSync("node", ["scripts/hash-pin.mjs", "8686"]).toString().trim();
 const server = spawn("node", ["node_modules/next/dist/bin/next", "start", "-p", String(port)], {
-  env: { ...process.env, KIOSK_PIN_HASH: pinHash, KIOSK_AUTH_ENABLED: "true" },
+  env: { ...process.env, KIOSK_PIN_HASH: pinHash, KIOSK_AUTH_ENABLED: "true", ADMIN_PIN_HASH: adminPinHash },
   stdio: "ignore",
 });
 
@@ -28,7 +29,7 @@ try {
   const origin = { Origin: base };
   const json = { ...origin, "Content-Type": "application/json" };
 
-  for (const path of ["/", "/setup", "/capture"]) {
+  for (const path of ["/", "/setup", "/capture", "/master"]) {
     check(`GET ${path} = 200`, (await call("GET", path)).status === 200);
   }
 
@@ -61,6 +62,43 @@ try {
   big.append("image", new Blob([Buffer.alloc(1_048_577, 0xff)], { type: "image/jpeg" }), "x.jpg");
   const oversize = await call("POST", "/api/photos", { headers: { ...origin, Cookie: cookie }, body: big });
   check("Oversize file -> 413 (no write)", oversize.status === 413, `status ${oversize.status}`);
+
+  // ---- Templates / admin (none of these write: every request fails validation or auth) ----
+  const templates = await call("GET", "/api/templates");
+  const templateList = (await templates.json()).templates ?? [];
+  check("GET /api/templates lists built-in first", templates.status === 200 && templateList[0]?.id === "builtin-natal-2026");
+  check("Kiosk cookie is not an admin session", (await (await call("GET", "/api/admin/session", { headers: { Cookie: cookie.replace("kiosk_session", "admin_session") } })).json()).authenticated === false);
+  check("Template upload without admin -> 401", (await call("POST", "/api/templates", { headers: { ...origin, Cookie: cookie }, body: new FormData() })).status === 401);
+  check("Template upload without Origin -> 403", (await call("POST", "/api/templates", { body: new FormData() })).status === 403);
+  check("Admin login wrong PIN -> 401", (await call("POST", "/api/admin/session", { headers: json, body: '{"pin":"4242"}' })).status === 401);
+
+  const adminLogin = await call("POST", "/api/admin/session", { headers: json, body: '{"pin":"8686"}' });
+  const adminCookie = (adminLogin.headers.get("set-cookie") ?? "").split(";")[0];
+  check("Admin login correct PIN -> 200", adminLogin.status === 200 && adminCookie.startsWith("admin_session="));
+  const admin = { ...origin, Cookie: adminCookie };
+  const slotsOk = JSON.stringify([{ cx: 0.5, cy: 0.5, w: 0.5, h: 0.3, rotation: 0 }]);
+
+  const fakePng = new FormData();
+  fakePng.append("name", "Smoke");
+  fakePng.append("slots", slotsOk);
+  fakePng.append("frame", new Blob([Buffer.from("definitely not a png file")], { type: "image/png" }), "x.png");
+  const fakePngRes = await call("POST", "/api/templates", { headers: admin, body: fakePng });
+  check("Fake PNG -> 400 (no write)", fakePngRes.status === 400, `status ${fakePngRes.status}`);
+
+  for (const [label, slots] of [
+    ["not JSON", "{oops"],
+    ["7 slots", JSON.stringify(Array(7).fill({ cx: 0.5, cy: 0.5, w: 0.2, h: 0.2, rotation: 0 }))],
+    ["cx out of range", JSON.stringify([{ cx: 2, cy: 0.5, w: 0.2, h: 0.2, rotation: 0 }])],
+  ]) {
+    const form = new FormData();
+    form.append("name", "Smoke");
+    form.append("slots", slots);
+    const res = await call("POST", "/api/templates", { headers: admin, body: form });
+    check(`Invalid slots (${label}) -> 400 (no write)`, res.status === 400, `status ${res.status}`);
+  }
+
+  check("PATCH built-in template -> 400", (await call("PATCH", "/api/templates/builtin-natal-2026", { headers: { ...admin, "Content-Type": "application/json" }, body: JSON.stringify({ name: "x" }) })).status === 400);
+  check("DELETE built-in template -> 400", (await call("DELETE", "/api/templates/builtin-natal-2026", { headers: admin })).status === 400);
 
   check("/p/<bad slug> -> 404", (await call("GET", "/p/abc")).status === 404);
   check("Cron without secret -> 401", (await call("GET", "/api/cron/cleanup")).status === 401);

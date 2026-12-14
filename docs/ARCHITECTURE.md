@@ -53,15 +53,18 @@ File server-only memakai `import "server-only"` agar build gagal jika terbawa ke
 
 | File | Peran |
 | --- | --- |
-| `features/booth/capture-booth.tsx` | State machine sesi foto (kamera → 3 foto → review → QR). Request async diberi *request id* di ref; hasil basi diabaikan saat sesi berubah. |
+| `features/booth/capture-booth.tsx` | Memuat template terpilih, lalu state machine sesi foto (kamera → 1 foto per slot → review → QR). Request async diberi *request id* di ref; hasil basi diabaikan saat sesi berubah. |
 | `features/booth/collage.ts` | Menyusun kolase di canvas dan meng-encode JPEG ≤ 1 MiB (tangga kualitas, lalu downscale 75%). |
 | `features/booth/api.ts` | Klien HTTP browser: upload dengan retry (3×, backoff), arsip lokal, penentuan link QR. |
-| `features/booth/constants.ts` | Ukuran kolase, posisi 3 slot foto, batas ukuran. Terikat ke `public/frame-natal-2026.png`. |
+| `features/booth/constants.ts` | Batas ukuran upload, timeout, retry. |
+| `lib/templates/model.ts` | Tipe template/slot, template bawaan (`public/frame-natal-2026.png`), validasi slot & PNG. Dipakai server dan browser. |
+| `lib/templates/store.ts` | CRUD template di tabel `templates` + bucket publik `templates`. |
+| `features/master/` | Halaman `/master`: upload frame, editor kotak foto (pointer events). |
 | `lib/photos/upload.ts` | Menyimpan kolase ke Storage + baris metadata (termasuk rollback jika insert gagal). |
 | `lib/photos/cleanup.ts` | Menghapus foto kedaluwarsa dan objek yatim dalam batch aman. |
 | `lib/photos/access.ts` | Satu-satunya tempat yang memutuskan apakah slug boleh dilihat/diunduh dan membuat signed URL. |
 | `lib/photos/quota.ts` | Rate limit (20 upload/menit) dan batas `max_photos`, dihitung di Postgres. |
-| `lib/auth/kiosk.ts` | Hash PIN (scrypt), token sesi bertanda tangan HMAC, saklar `KIOSK_AUTH_ENABLED`. |
+| `lib/auth/session.ts` | Hash PIN (scrypt), token sesi HMAC per scope (`kiosk` / `admin`), login PIN + throttle, saklar `KIOSK_AUTH_ENABLED`. |
 | `lib/auth/cron.ts` | Validasi timing-safe untuk header `Authorization: Bearer $CRON_SECRET`. |
 | `lib/supabase/admin.ts` | Membuat klien service-role + guard salah target (local vs hosted). |
 | `lib/supabase/health.ts` | Cek DB, event aktif, dan bucket `photos` dengan cache in-memory 30 detik. |
@@ -122,4 +125,4 @@ hanya rate limit dan `max_photos`.
 - Rate limit login bersifat per instance serverless (best-effort). Untuk perlindungan penuh gunakan Vercel Firewall.
 - Arsip lokal (`/api/photos/archive`) hanya untuk localhost/server sendiri; di Vercel filesystem read-only.
 - Foto mentah hanya ada di memori browser; jika upload gagal dan halaman ditutup, foto hilang.
-- Variabel `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `ADMIN_PIN_HASH`, `NEXT_PUBLIC_APP_URL` saat ini **belum dipakai** kode (dicadangkan untuk panel admin).
+- Variabel `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_URL` saat ini **belum dipakai** kode.

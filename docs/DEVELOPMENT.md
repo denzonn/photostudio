@@ -27,10 +27,9 @@
 
 **Layar/komponen baru**: buat folder di `src/features/<fitur>/`, halaman tipis di `src/app/<rute>/page.tsx`.
 
-**Mengganti frame/template**:
-1. Ganti `public/frame-natal-2026.png` (rasio 1620×2880).
-2. Sesuaikan `PHOTO_SLOTS` (posisi, ukuran, rotasi tiap foto) di `features/booth/constants.ts`.
-3. Cek ukuran hasil ≤ 1 MiB (otomatis diturunkan kualitasnya/ukurannya jika perlu).
+**Menambah frame/template**: tidak perlu ubah kode. Buka `/master` (PIN `ADMIN_PIN_HASH`), upload PNG
+dengan lubang transparan, atur kotak foto, Simpan. Lalu pilih template di `/setup` pada perangkat kiosk.
+Template bawaan ada di `lib/templates/model.ts` (`BUILTIN_TEMPLATE`).
 
 ## Pengujian
 
@@ -59,7 +58,7 @@ upload melalui jaringan lambat, sesi panjang. Lihat checklist di [DEPLOYMENT.md]
 
 ## Ide pengembangan lanjutan
 
-- Panel admin (`ADMIN_PIN_HASH` sudah dicadangkan): daftar foto, hapus manual, statistik, ekspor.
+- Panel admin foto (memakai sesi admin `/master`): daftar foto, hapus manual, statistik, ekspor.
 - Antrean offline (IndexedDB) agar foto tidak hilang saat internet putus total.
 - Rate limit terdistribusi (Vercel Firewall / Upstash) menggantikan throttle per instance.
 - Kompresi `frame-natal-2026.png` (1,1 MB) ke WebP dan pre-load sekali.
