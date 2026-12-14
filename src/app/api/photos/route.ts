@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isKioskRequest } from "@/lib/auth/kiosk";
+import { isKioskRequest } from "@/lib/auth/session";
 import { getEventId } from "@/lib/config/event";
 import { jsonError } from "@/lib/http/responses";
 import { isSameOrigin } from "@/lib/http/same-origin";
