@@ -85,6 +85,22 @@ try {
   const fakePngRes = await call("POST", "/api/templates", { headers: admin, body: fakePng });
   check("Fake PNG -> 400 (no write)", fakePngRes.status === 400, `status ${fakePngRes.status}`);
 
+  // Valid PNG header (1000x1000) but colour type 2 (RGB) without tRNS: would hide the photos.
+  const opaque = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(opaque, 0);
+  opaque.writeUInt32BE(13, 8);
+  opaque.write("IHDR", 12, "latin1");
+  opaque.writeUInt32BE(1000, 16);
+  opaque.writeUInt32BE(1000, 20);
+  opaque[24] = 8;
+  opaque[25] = 2;
+  const opaqueForm = new FormData();
+  opaqueForm.append("name", "Smoke");
+  opaqueForm.append("slots", slotsOk);
+  opaqueForm.append("frame", new Blob([opaque], { type: "image/png" }), "x.png");
+  const opaqueRes = await call("POST", "/api/templates", { headers: admin, body: opaqueForm });
+  check("PNG without transparency -> 400 (no write)", opaqueRes.status === 400, `status ${opaqueRes.status}`);
+
   for (const [label, slots] of [
     ["not JSON", "{oops"],
     ["7 slots", JSON.stringify(Array(7).fill({ cx: 0.5, cy: 0.5, w: 0.2, h: 0.2, rotation: 0 }))],

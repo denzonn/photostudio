@@ -88,11 +88,28 @@ export function parseName(value: unknown): string | null {
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-/** Reads width/height from a PNG's IHDR chunk; null when the bytes are not a PNG. */
-export function readPngSize(bytes: Uint8Array): { width: number; height: number } | null {
-  if (bytes.length < 24 || PNG_SIGNATURE.some((byte, index) => bytes[index] !== byte)) return null;
-  // IHDR must be the first chunk: length(4) "IHDR"(4) width(4) height(4), big-endian.
+/**
+ * Reads size and transparency from a PNG header; null when the bytes are not a PNG.
+ * `hasAlpha`: colour type with alpha (4, 6) or a `tRNS` chunk before the image data.
+ * A frame without alpha would cover the photos completely.
+ */
+export function readPngInfo(
+  bytes: Uint8Array,
+): { width: number; height: number; hasAlpha: boolean } | null {
+  if (bytes.length < 26 || PNG_SIGNATURE.some((byte, index) => bytes[index] !== byte)) return null;
+  // IHDR must be the first chunk: length(4) "IHDR"(4) width(4) height(4) depth(1) colourType(1).
   if (String.fromCharCode(...bytes.subarray(12, 16)) !== "IHDR") return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return { width: view.getUint32(16), height: view.getUint32(20) };
+  const colourType = bytes[25];
+  let hasAlpha = colourType === 4 || colourType === 6;
+
+  // Walk the chunks up to the first IDAT looking for tRNS (palette / RGB with a transparent colour).
+  for (let offset = 8; !hasAlpha && offset + 8 <= bytes.length; ) {
+    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+    if (type === "tRNS") hasAlpha = true;
+    if (type === "IDAT" || type === "IEND") break;
+    offset += 12 + view.getUint32(offset);
+  }
+
+  return { width: view.getUint32(16), height: view.getUint32(20), hasAlpha };
 }

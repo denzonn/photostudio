@@ -137,8 +137,10 @@ export async function handlePinLogin(request: Request, kind: SessionKind) {
   }
 
   const pinHash = process.env[kind.pinHashEnv];
-  if (!pinHash || !sessionSecret()) {
-    return jsonError(kind.scope === "admin" ? "Master belum dikonfigurasi." : "Kiosk belum dikonfigurasi.", 503);
+  const area = kind.scope === "admin" ? "Master" : "Kiosk";
+  if (!pinHash) return jsonError(`${area} belum dikonfigurasi: ${kind.pinHashEnv} kosong.`, 503);
+  if (!sessionSecret()) {
+    return jsonError(`${area} belum dikonfigurasi: SESSION_SECRET kosong atau kurang dari 32 karakter.`, 503);
   }
 
   if (!verifyPin(pin, pinHash)) {

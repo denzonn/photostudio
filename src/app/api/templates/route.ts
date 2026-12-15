@@ -8,7 +8,7 @@ import {
   MIN_FRAME_SIDE,
   parseName,
   parseSlots,
-  readPngSize,
+  readPngInfo,
 } from "@/lib/templates/model";
 import { createTemplate, listTemplates } from "@/lib/templates/store";
 
@@ -52,8 +52,11 @@ export async function POST(request: Request) {
   if (frame.size > MAX_FRAME_BYTES) return jsonError("Ukuran frame maksimal 5 MB.", 413);
 
   const bytes = Buffer.from(await frame.arrayBuffer());
-  const size = readPngSize(bytes);
+  const size = readPngInfo(bytes);
   if (!size) return jsonError("Frame harus berupa file PNG.", 400);
+  if (!size.hasAlpha) {
+    return jsonError("Frame belum punya area transparan. Kosongkan (transparan) bagian foto, lalu ekspor ulang sebagai PNG.", 400);
+  }
   if (
     size.width < MIN_FRAME_SIDE ||
     size.height < MIN_FRAME_SIDE ||
@@ -63,7 +66,7 @@ export async function POST(request: Request) {
     return jsonError(`Ukuran frame harus ${MIN_FRAME_SIDE}–${MAX_FRAME_SIDE} px per sisi.`, 400);
   }
 
-  const result = await createTemplate(name, slots, bytes, size);
+  const result = await createTemplate(name, slots, bytes, { width: size.width, height: size.height });
   if (!result.ok) return jsonError(result.error, result.status);
   return NextResponse.json({ template: result.template }, { status: 201 });
 }

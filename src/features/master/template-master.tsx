@@ -8,6 +8,7 @@ import {
   MAX_TEMPLATE_NAME,
   MAX_TEMPLATE_SLOTS,
   MIN_FRAME_SIDE,
+  readPngInfo,
   type PhotoTemplate,
   type TemplateSlot,
 } from "@/lib/templates/model";
@@ -94,6 +95,15 @@ export default function TemplateMaster() {
 
     if (file.type !== "image/png") return setError("Frame harus berupa file PNG (dengan lubang transparan).");
     if (file.size > MAX_FRAME_BYTES) return setError("Ukuran frame maksimal 5 MB.");
+
+    const info = readPngInfo(new Uint8Array(await file.arrayBuffer()));
+    if (!info) return setError("File ini bukan PNG yang valid.");
+    if (!info.hasAlpha) {
+      return setError(
+        "Frame ini tidak punya area transparan, jadi foto kamera akan tertutup frame. " +
+          "Hapus foto contoh / kosongkan bagian foto sampai transparan, lalu ekspor ulang sebagai PNG.",
+      );
+    }
 
     const url = URL.createObjectURL(file);
     try {
