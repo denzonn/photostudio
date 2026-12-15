@@ -1,6 +1,5 @@
 import "server-only";
 
-import { getEventId } from "@/lib/config/event";
 import { PHOTOS_BUCKET } from "@/lib/photos/constants";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -17,7 +16,7 @@ export interface HealthReport {
 const CACHE_TTL_MS = 30_000;
 let cached: { at: number; report: HealthReport } | null = null;
 
-/** Verifies Supabase DB connectivity, active event row, and private photos bucket (30s cache). */
+/** Verifies Supabase DB connectivity, at least one active event, and the photos bucket (30s cache). */
 export async function checkSystemHealth(): Promise<HealthReport> {
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
     return cached.report;
@@ -31,9 +30,7 @@ export async function checkSystemHealth(): Promise<HealthReport> {
 async function runHealthCheck(): Promise<HealthReport> {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const eventId = getEventId();
-
-  if (!url || !serviceRoleKey || !eventId) {
+  if (!url || !serviceRoleKey) {
     return {
       httpStatus: 503,
       body: {
@@ -50,7 +47,8 @@ async function runHealthCheck(): Promise<HealthReport> {
     const { data: event, error } = await supabase
       .from("events")
       .select("id,is_active")
-      .eq("id", eventId)
+      .eq("is_active", true)
+      .limit(1)
       .maybeSingle();
 
     if (error) {

@@ -16,6 +16,11 @@ Endpoint yang mengubah data (`POST`) mewajibkan header `Origin` sama dengan `Hos
 | `GET /api/cron/cleanup` | `Bearer CRON_SECRET` | Hapus foto kedaluwarsa + objek yatim |
 | `GET /api/admin/session` | – | Apakah sesi admin (`/master`) valid |
 | `POST /api/admin/session` | same-origin | Login PIN admin (`ADMIN_PIN_HASH`), set cookie `admin_session` (2 jam) |
+| `GET /api/events` | – (admin: + kode galeri & jumlah foto) | Daftar event |
+| `POST /api/events` | same-origin + sesi admin | Buat event `{ name, templateId, retentionDays }` |
+| `PATCH /api/events/[id]` | same-origin + sesi admin | Ubah `name`, `templateId`, `isActive`, `retentionDays` |
+| `GET /api/gallery/[code]?before=` | – (kode = rahasia) | Satu halaman (48) foto event, terbaru dulu, thumbnail signed URL 1 jam |
+| `GET /g/[code]` | – | Halaman galeri untuk tamu (noindex) |
 | `GET /api/templates` | – | Daftar template: bawaan dulu, lalu hasil upload |
 | `POST /api/templates` | same-origin + sesi admin | Upload template baru (multipart) |
 | `PATCH /api/templates/[id]` | same-origin + sesi admin | Ubah nama/slot |
@@ -41,7 +46,9 @@ Body: `{ "pin": "1234" }`. Sukses `200 {"authenticated":true}` + cookie `kiosk_s
 
 ## `POST /api/photos`
 
-`multipart/form-data` dengan field `image` (JPEG ≤ 1.048.576 byte).
+`multipart/form-data` dengan field `image` (JPEG ≤ 1.048.576 byte), `eventId` (UUID event yang dipilih
+di `/setup`; tanpa field ini dipakai `NEXT_PUBLIC_EVENT_ID`), dan opsional `thumb` (JPEG kecil untuk galeri,
+disimpan sebagai `<event>/<slug>_thumb.jpg`). Event tidak ditemukan / ditutup → `409`.
 
 `201`:
 

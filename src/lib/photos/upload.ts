@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { PHOTOS_BUCKET } from "./constants";
+import { PHOTOS_BUCKET, THUMB_SUFFIX } from "./constants";
 import { createPhotoSlug } from "./identity";
 import { checkUploadQuota } from "./quota";
 
@@ -25,7 +25,11 @@ export type StorePhotoResult =
  * checks event status -> checks upload quota -> uploads to Storage -> inserts metadata row
  * (with best-effort rollback of the uploaded object if metadata insert fails).
  */
-export async function storePhoto(eventId: string, bytes: Buffer): Promise<StorePhotoResult> {
+export async function storePhoto(
+  eventId: string,
+  bytes: Buffer,
+  thumb: Buffer | null = null,
+): Promise<StorePhotoResult> {
   try {
     const supabase = createSupabaseAdminClient();
 
@@ -39,8 +43,11 @@ export async function storePhoto(eventId: string, bytes: Buffer): Promise<StoreP
       console.error("Photo upload event lookup failed:", eventError.message);
       return { ok: false, status: 503, error: "API acara sedang tidak tersedia." };
     }
-    if (!event || !event.is_active) {
-      return { ok: false, status: 409, error: "Acara tidak aktif." };
+    if (!event) {
+      return { ok: false, status: 409, error: "Event tidak ditemukan. Pilih event lagi di setup." };
+    }
+    if (!event.is_active) {
+      return { ok: false, status: 409, error: "Event sudah ditutup. Pilih event lain di setup." };
     }
 
     const quota = await checkUploadQuota(supabase, event.id, event.max_photos);
@@ -74,14 +81,27 @@ export async function storePhoto(eventId: string, bytes: Buffer): Promise<StoreP
       return { ok: false, status: 502, error: "Kolase belum dapat disimpan online." };
     }
 
+    // Thumbnail is best effort: the gallery falls back to the full collage without it.
+    let thumbPath: string | null = null;
+    if (thumb) {
+      const path = `${event.id}/${slug}${THUMB_SUFFIX}`;
+      const { error: thumbError } = await supabase.storage
+        .from(PHOTOS_BUCKET)
+        .upload(path, thumb, { contentType: "image/jpeg", cacheControl: "3600", upsert: false });
+      if (thumbError) console.error("Thumbnail upload failed:", thumbError.message);
+      else thumbPath = path;
+    }
+
     const completedAt = new Date();
     const expiresAt = new Date(completedAt.getTime() + event.retention_days * DAY_MS);
     const { error: insertError } = await supabase.from("photos").insert({
       event_id: event.id,
       slug,
       storage_path: storagePath,
+      thumb_path: thumbPath,
       status: "ready",
       size_bytes: bytes.byteLength,
+      thumb_size_bytes: thumbPath && thumb ? thumb.byteLength : null,
       created_at: completedAt.toISOString(),
       completed_at: completedAt.toISOString(),
       expires_at: expiresAt.toISOString(),
@@ -92,7 +112,7 @@ export async function storePhoto(eventId: string, bytes: Buffer): Promise<StoreP
       // Roll back the object; the daily cleanup job also removes any orphan this misses.
       const { error: cleanupError } = await supabase.storage
         .from(PHOTOS_BUCKET)
-        .remove([storagePath]);
+        .remove(thumbPath ? [storagePath, thumbPath] : [storagePath]);
       if (cleanupError) console.error("Orphaned photo cleanup failed:", cleanupError.message);
       return { ok: false, status: 502, error: "Kolase belum dapat disimpan online." };
     }

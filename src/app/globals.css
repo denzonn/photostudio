@@ -1682,3 +1682,126 @@ h1 em {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---- Event gallery (/g/[code]) ---- */
+
+.gallery-shell {
+  width: min(1120px, 100%);
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 28px clamp(16px, 5vw, 64px) 60px;
+}
+
+.gallery-title {
+  margin-top: 14px;
+  font-size: clamp(30px, 6vw, 52px);
+}
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gallery-item {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: #eee7db;
+  cursor: pointer;
+}
+
+.gallery-item img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.gallery-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+
+.gallery-more .button-secondary {
+  padding: 0 20px;
+}
+
+.gallery-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 16px;
+  background: rgba(20, 24, 25, 0.92);
+}
+
+.gallery-viewer img {
+  max-width: 100%;
+  max-height: calc(100vh - 120px);
+  object-fit: contain;
+}
+
+.gallery-viewer-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.gallery-close {
+  padding: 0 18px;
+  border-color: var(--white);
+  color: var(--white);
+}
+
+.master-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 4px;
+  color: #554f47;
+  font-size: 12px;
+}
+
+.gallery-share {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: min(100%, 420px);
+  padding: 23px;
+  border: 1px solid var(--line);
+  background: rgba(255, 253, 248, 0.66);
+  text-align: center;
+}
+
+.gallery-share-qr {
+  width: min(100%, 260px);
+  height: auto;
+}
+
+.gallery-share-link {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+.gallery-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.gallery-share-actions .button-secondary {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  text-decoration: none;
+}

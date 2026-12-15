@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CAMERA_STORAGE_KEY, MIRROR_STORAGE_KEY } from "@/lib/client/storage-keys";
-import { fetchTemplates, getSelectedTemplateId } from "@/lib/templates/client";
+import { fetchEventsWithTemplates, getSelectedEventId } from "@/lib/events/client";
+import type { KioskEvent } from "@/lib/events/model";
 import type { PhotoTemplate } from "@/lib/templates/model";
 import {
   createQrDataUrl,
@@ -17,30 +18,33 @@ import QrModal from "./components/qr-modal";
 import { LOCAL_ARCHIVE_ENABLED } from "./constants";
 import type { ArchiveStatus, BoothStage, BoothStatus, Shot, UploadStatus } from "./types";
 
-/** Loads the template chosen in /setup, then renders the booth for it. */
+/** Loads the event chosen in /setup and its template, then renders the booth for them. */
 export default function CaptureBoothLoader() {
-  const [template, setTemplate] = useState<PhotoTemplate | null>(null);
+  const [loaded, setLoaded] = useState<{ event: KioskEvent; template: PhotoTemplate } | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
     let cancelled = false;
-    const selectedId = getSelectedTemplateId();
-    fetchTemplates()
-      .then((templates) => {
+    const selectedId = getSelectedEventId();
+    fetchEventsWithTemplates()
+      .then(({ events, templates }) => {
         if (cancelled) return;
-        const found = templates.find((item) => item.id === selectedId);
-        if (found) setTemplate(found);
-        else setErrorMessage("Template yang dipilih sudah tidak tersedia. Pilih template lain di setup.");
+        const event = events.find((item) => item.id === selectedId);
+        const template = templates.find((item) => item.id === event?.templateId);
+        if (!event) setErrorMessage("Event belum dipilih. Pilih event di setup.");
+        else if (!event.isActive) setErrorMessage("Event ini sudah ditutup. Pilih event lain di setup.");
+        else if (!template) setErrorMessage("Template event ini sudah tidak ada. Ganti template event di master.");
+        else setLoaded({ event, template });
       })
       .catch(() => {
-        if (!cancelled) setErrorMessage("Template tidak dapat dimuat. Periksa koneksi internet, lalu coba lagi.");
+        if (!cancelled) setErrorMessage("Event tidak dapat dimuat. Periksa koneksi internet, lalu coba lagi.");
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  if (template) return <CaptureBooth template={template} />;
+  if (loaded) return <CaptureBooth eventId={loaded.event.id} template={loaded.template} />;
 
   return (
     <main className="capture-shell">
@@ -51,7 +55,7 @@ export default function CaptureBoothLoader() {
             <Link className="button button-primary" href="/setup">Kembali ke setup</Link>
           </div>
         ) : (
-          <p className="kiosk-gate-status" role="status">Memuat template…</p>
+          <p className="kiosk-gate-status" role="status">Memuat event…</p>
         )}
       </div>
     </main>
@@ -64,7 +68,7 @@ export default function CaptureBoothLoader() {
  * Async work (upload, archive, QR) is tagged with an incrementing request id kept in a ref.
  * Whenever the session changes (retake, reset) the id is bumped so late responses are ignored.
  */
-function CaptureBooth({ template }: { template: PhotoTemplate }) {
+function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoTemplate }) {
   const slotCount = template.slots.length;
   const createEmptyShots = (): Shot[] => template.slots.map(() => null);
 
@@ -77,6 +81,7 @@ function CaptureBooth({ template }: { template: PhotoTemplate }) {
   const uploadRequestRef = useRef(0);
   const archiveRequestRef = useRef(0);
   const photoExpiresAtRef = useRef("");
+  const thumbBlobRef = useRef<Blob | null>(null);
 
   const [status, setStatus] = useState<BoothStatus>("connecting");
   const [stage, setStage] = useState<BoothStage>("capture");
@@ -229,7 +234,11 @@ function CaptureBooth({ template }: { template: PhotoTemplate }) {
     setUploadMessage("");
     clearQr();
 
-    const result = await uploadCollageRequest(blob, () => requestId !== uploadRequestRef.current);
+    const result = await uploadCollageRequest(
+      blob,
+      { eventId, thumb: thumbBlobRef.current },
+      () => requestId !== uploadRequestRef.current,
+    );
     if (!result) return; // superseded by a newer session
 
     if (result.ok) {
@@ -285,6 +294,7 @@ function CaptureBooth({ template }: { template: PhotoTemplate }) {
       const collage = await composeCollage(completedPhotos, template, LOCAL_ARCHIVE_ENABLED);
       setHasPreparedCollage(true);
       setUploadBlob(collage.uploadBlob);
+      thumbBlobRef.current = collage.thumbBlob;
       setArchiveStatus(LOCAL_ARCHIVE_ENABLED ? (collage.archiveBlob ? "saving" : "error") : "idle");
       setArchiveMessage(
         !LOCAL_ARCHIVE_ENABLED || collage.archiveBlob ? "" : "File arsip tidak dapat dibuat.",

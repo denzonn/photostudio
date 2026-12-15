@@ -1,5 +1,6 @@
 import Link from "next/link";
 import KioskGate from "@/features/kiosk/kiosk-gate";
+import EventMaster from "@/features/master/event-master";
 import TemplateMaster from "@/features/master/template-master";
 
 export default function MasterPage() {
@@ -9,11 +10,12 @@ export default function MasterPage() {
         <Link className="back-link" href="/">← Kembali</Link>
         <span className="setup-step">MASTER TEMPLATE</span>
       </header>
-      <h1 className="setup-title">Kelola template.</h1>
+      <h1 className="setup-title">Kelola event & template.</h1>
       <p className="setup-intro">
-        Upload frame PNG, atur posisi setiap foto, lalu pilih template di halaman setup.
+        Buat event, pilih templatenya, lalu bagikan link galeri ke tamu. Template baru diupload di bagian bawah.
       </p>
       <KioskGate endpoint="/api/admin/session" label="PIN admin" submitText="Masuk master">
+        <EventMaster />
         <TemplateMaster />
       </KioskGate>
     </main>

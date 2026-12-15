@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isKioskRequest } from "@/lib/auth/session";
 import { getEventId } from "@/lib/config/event";
+import { UUID_PATTERN } from "@/lib/events/model";
 import { jsonError } from "@/lib/http/responses";
 import { isSameOrigin } from "@/lib/http/same-origin";
 import { MAX_PHOTO_BYTES } from "@/lib/photos/constants";
@@ -21,12 +22,10 @@ export async function POST(request: Request) {
   }
 
   const declaredLength = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_PHOTO_BYTES + 65_536) {
+  // Collage + thumbnail (each <= MAX_PHOTO_BYTES) + multipart overhead.
+  if (Number.isFinite(declaredLength) && declaredLength > 2 * MAX_PHOTO_BYTES + 65_536) {
     return jsonError("Ukuran kolase melebihi batas.", 413);
   }
-
-  const eventId = getEventId();
-  if (!eventId) return jsonError("Konfigurasi acara belum tersedia.", 503);
 
   let formData: FormData;
   try {
@@ -34,6 +33,14 @@ export async function POST(request: Request) {
   } catch {
     return jsonError("Data kolase tidak dapat dibaca.", 400);
   }
+
+  // The kiosk sends the event chosen in /setup; NEXT_PUBLIC_EVENT_ID is the fallback for old clients.
+  const requestedEvent = formData.get("eventId");
+  if (requestedEvent !== null && (typeof requestedEvent !== "string" || !UUID_PATTERN.test(requestedEvent))) {
+    return jsonError("Event tidak valid. Pilih event lagi di setup.", 400);
+  }
+  const eventId = requestedEvent ?? getEventId();
+  if (!eventId) return jsonError("Event belum dipilih. Pilih event di setup.", 400);
 
   const image = formData.get("image");
   if (!(image instanceof File) || image.type !== "image/jpeg") {
@@ -46,7 +53,18 @@ export async function POST(request: Request) {
   const bytes = Buffer.from(await image.arrayBuffer());
   if (!hasJpegSignature(bytes)) return jsonError("File kolase tidak valid.", 400);
 
-  const result = await storePhoto(eventId, bytes);
+  // Optional small preview for the event gallery.
+  let thumb: Buffer | null = null;
+  const thumbFile = formData.get("thumb");
+  if (thumbFile instanceof File && thumbFile.size > 0) {
+    if (thumbFile.type !== "image/jpeg" || thumbFile.size > MAX_PHOTO_BYTES) {
+      return jsonError("Thumbnail tidak valid.", 400);
+    }
+    thumb = Buffer.from(await thumbFile.arrayBuffer());
+    if (!hasJpegSignature(thumb)) return jsonError("Thumbnail tidak valid.", 400);
+  }
+
+  const result = await storePhoto(eventId, bytes, thumb);
   if (!result.ok) {
     const headers = result.retryAfterSeconds
       ? { "Retry-After": String(result.retryAfterSeconds) }

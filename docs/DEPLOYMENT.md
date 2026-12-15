@@ -10,8 +10,9 @@
    ```
    Migration membuat tabel `events`/`photos`, mengaktifkan RLS, membuat bucket `photos` (private, 1 MiB) dan satu event awal.
    Migration `202612150001_templates.sql` menambah tabel `templates` dan bucket `templates` (public, PNG, 5 MiB)
-   untuk halaman `/master`. Project yang sudah berjalan cukup `supabase db push` lagi, atau jalankan isi file
-   tersebut di SQL Editor.
+   untuk halaman `/master`; `202612160001_event_gallery.sql` menambah `events.template_id` dan
+   `events.gallery_code` (link galeri). Project yang sudah berjalan cukup `supabase db push` lagi, atau
+   jalankan isi file-file tersebut di SQL Editor.
 3. Ambil UUID event aktif (SQL Editor): `select id, name, retention_days, max_photos from public.events where is_active;`
 4. Ambil kunci di *Project Settings → API Keys*: **Project URL** dan **service_role / secret key**.
 
@@ -23,7 +24,7 @@ Set di Vercel (*Settings → Environment Variables*, Production + Preview) dan d
 | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` (atau `SUPABASE_URL`) | ✅ | `https://<ref>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | ✅ | Kunci **service_role**/secret. **Server only**, jangan beri prefiks `NEXT_PUBLIC_`. Jangan tertukar dengan anon key. |
-| `NEXT_PUBLIC_EVENT_ID` | ✅ | UUID event aktif |
+| `NEXT_PUBLIC_EVENT_ID` | – | Cadangan untuk kiosk lama. Event sekarang dibuat di `/master` dan dipilih di `/setup`. |
 | `SUPABASE_TARGET` | – | `hosted` di produksi / `local` di lokal. Guard agar tidak salah target. |
 | `CRON_SECRET` | ✅ prod | String acak ≥ 32 karakter; dikirim Vercel sebagai Bearer ke cron |
 | `KIOSK_AUTH_ENABLED` | – | `true` untuk mewajibkan PIN kiosk. Default nonaktif. |

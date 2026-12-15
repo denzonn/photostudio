@@ -29,7 +29,7 @@ try {
   const origin = { Origin: base };
   const json = { ...origin, "Content-Type": "application/json" };
 
-  for (const path of ["/", "/setup", "/capture", "/master"]) {
+  for (const path of ["/", "/setup", "/capture", "/master", "/g/000000000000000000000000"]) {
     check(`GET ${path} = 200`, (await call("GET", path)).status === 200);
   }
 
@@ -113,8 +113,34 @@ try {
     check(`Invalid slots (${label}) -> 400 (no write)`, res.status === 400, `status ${res.status}`);
   }
 
+  // ---- Events / gallery (no writes: every mutation fails validation or auth) ----
+  const kioskEvents = await call("GET", "/api/events");
+  const kioskEventList = (await kioskEvents.json()).events ?? [];
+  check("GET /api/events = 200 without gallery codes", kioskEvents.status === 200 && kioskEventList.every((e) => !("galleryCode" in e)), `status ${kioskEvents.status}, ${kioskEventList.length} events`);
+  const adminEvents = await (await call("GET", "/api/events", { headers: { Cookie: adminCookie } })).json();
+  check("GET /api/events as admin includes gallery codes", (adminEvents.events ?? []).every((e) => /^[0-9a-f]{24}$/.test(e.galleryCode)));
+  check("Create event without admin -> 401", (await call("POST", "/api/events", { headers: json, body: '{"name":"x","templateId":"builtin-natal-2026"}' })).status === 401);
+  check("Create event with empty name -> 400", (await call("POST", "/api/events", { headers: { ...json, Cookie: adminCookie }, body: '{"name":"  ","templateId":"builtin-natal-2026"}' })).status === 400);
+  check("Create event with bad template -> 400", (await call("POST", "/api/events", { headers: { ...json, Cookie: adminCookie }, body: '{"name":"x","templateId":"nope"}' })).status === 400);
+  check("Create event with 31 retention days -> 400", (await call("POST", "/api/events", { headers: { ...json, Cookie: adminCookie }, body: '{"name":"x","templateId":"builtin-natal-2026","retentionDays":31}' })).status === 400);
+  check("PATCH unknown event -> 404", (await call("PATCH", "/api/events/not-a-uuid", { headers: { ...json, Cookie: adminCookie }, body: '{"name":"x"}' })).status === 404);
+  check("Gallery with malformed code -> 404", (await call("GET", "/api/gallery/abc")).status === 404);
+  check("Gallery with unknown code -> 404", (await call("GET", "/api/gallery/000000000000000000000000")).status === 404);
+  const firstCode = adminEvents.events?.[0]?.galleryCode;
+  if (firstCode) {
+    const gallery = await call("GET", `/api/gallery/${firstCode}`);
+    const page = await gallery.json();
+    check("Gallery of a real event = 200 + photo list", gallery.status === 200 && Array.isArray(page.photos), `${page.photos?.length ?? 0} photos`);
+  }
+
   check("PATCH built-in template -> 400", (await call("PATCH", "/api/templates/builtin-natal-2026", { headers: { ...admin, "Content-Type": "application/json" }, body: JSON.stringify({ name: "x" }) })).status === 400);
   check("DELETE built-in template -> 400", (await call("DELETE", "/api/templates/builtin-natal-2026", { headers: admin })).status === 400);
+
+  const badEventForm = new FormData();
+  badEventForm.append("eventId", "not-a-uuid");
+  badEventForm.append("image", new Blob([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])], { type: "image/jpeg" }), "x.jpg");
+  const badEvent = await call("POST", "/api/photos", { headers: { ...origin, Cookie: cookie }, body: badEventForm });
+  check("Upload with malformed eventId -> 400 (no write)", badEvent.status === 400, `status ${badEvent.status}`);
 
   check("/p/<bad slug> -> 404", (await call("GET", "/p/abc")).status === 404);
   check("Cron without secret -> 401", (await call("GET", "/api/cron/cleanup")).status === 401);

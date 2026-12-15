@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import TemplatePicker from "./template-picker";
+import EventPicker from "./event-picker";
 import { CAMERA_STORAGE_KEY, MIRROR_STORAGE_KEY } from "@/lib/client/storage-keys";
 
 type CameraStatus = "idle" | "connecting" | "ready" | "error";
@@ -152,7 +152,7 @@ export default function CameraSetup() {
   return (
     <section className="camera-layout" aria-label="Pengaturan kamera">
       <div className="camera-controls">
-        <TemplatePicker />
+        <EventPicker />
         <p className="section-kicker">KAMERA</p>
         <div className="camera-state" role="status" aria-live="polite">
           <span className={`camera-state-dot${status === "ready" ? " is-ready" : ""}`} />

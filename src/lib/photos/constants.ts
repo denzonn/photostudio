@@ -1,6 +1,9 @@
 /** Supabase Storage bucket that holds the collages (private). */
 export const PHOTOS_BUCKET = "photos";
 
+/** Gallery thumbnail object: `<event>/<slug>_thumb.jpg`, next to `<event>/<slug>.jpg`. */
+export const THUMB_SUFFIX = "_thumb.jpg";
+
 /** Max collage size. Must match the bucket `file_size_limit` in supabase/migrations. */
 export const MAX_PHOTO_BYTES = 1_048_576;
 

@@ -1,6 +1,8 @@
 import type { PhotoTemplate, TemplateSlot } from "@/lib/templates/model";
 import { MAX_UPLOAD_BYTES } from "./constants";
 
+const THUMB_WIDTH = 480;
+
 function openImage(source: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new window.Image();
@@ -58,6 +60,8 @@ export interface Collage {
   uploadBlob: Blob | null;
   /** High-quality JPEG for the local archive; null when not requested or encoding failed. */
   archiveBlob: Blob | null;
+  /** ~480px-wide JPEG for the event gallery; null if encoding failed (gallery falls back). */
+  thumbBlob: Blob | null;
 }
 
 /**
@@ -91,8 +95,9 @@ export async function composeCollage(
     (await encodeWithinLimit(downscale(canvas, 0.75), [0.8, 0.7, 0.6, 0.5, 0.4]));
 
   const archiveBlob = includeArchive ? await canvasToJpeg(canvas, 0.94) : null;
+  const thumbBlob = await canvasToJpeg(downscale(canvas, Math.min(1, THUMB_WIDTH / canvas.width)), 0.75);
 
-  return { uploadBlob, archiveBlob };
+  return { uploadBlob, archiveBlob, thumbBlob };
 }
 
 /** Grabs the current video frame as a JPEG data URL, or null when the frame is unusable. */

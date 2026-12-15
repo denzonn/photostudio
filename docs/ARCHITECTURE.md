@@ -58,6 +58,8 @@ File server-only memakai `import "server-only"` agar build gagal jika terbawa ke
 | `features/booth/api.ts` | Klien HTTP browser: upload dengan retry (3×, backoff), arsip lokal, penentuan link QR. |
 | `features/booth/constants.ts` | Batas ukuran upload, timeout, retry. |
 | `lib/templates/model.ts` | Tipe template/slot, template bawaan (`public/frame-natal-2026.png`), validasi slot & PNG. Dipakai server dan browser. |
+| `lib/events/store.ts` | Daftar/buat/ubah event, halaman galeri (signed URL thumbnail), cek template dipakai. |
+| `features/gallery/` | Halaman galeri tamu `/g/[code]`: grid thumbnail, lihat & unduh. |
 | `lib/templates/store.ts` | CRUD template di tabel `templates` + bucket publik `templates`. |
 | `features/master/` | Halaman `/master`: upload frame, editor kotak foto (pointer events). |
 | `lib/photos/upload.ts` | Menyimpan kolase ke Storage + baris metadata (termasuk rollback jika insert gagal). |
@@ -93,7 +95,8 @@ sequenceDiagram
 
 ## Model data
 
-- `events` — satu baris per acara: `is_active`, `retention_days` (1–30), `max_photos`. Event aktif ditunjuk `NEXT_PUBLIC_EVENT_ID`.
+- `events` — satu baris per acara: `is_active`, `retention_days` (1–30), `max_photos`, `template_id`, `gallery_code`
+  (24 hex acak, link `/g/<code>`). Dibuat di `/master`, dipilih per perangkat kiosk di `/setup`.
 - `photos` — satu baris per kolase: `slug` (unik, 22 karakter), `storage_path`, `status`, `expires_at`.
 - Bucket `photos` — private, batas 1 MiB, hanya `image/jpeg|png`.
 

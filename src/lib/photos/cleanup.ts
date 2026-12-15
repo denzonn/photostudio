@@ -1,7 +1,6 @@
 import "server-only";
 
-import { getEventId } from "@/lib/config/event";
-import { PHOTOS_BUCKET } from "@/lib/photos/constants";
+import { PHOTOS_BUCKET, THUMB_SUFFIX } from "@/lib/photos/constants";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 const DELETE_BATCH_SIZE = 100;
@@ -26,7 +25,7 @@ export async function runPhotoCleanup(): Promise<CleanupSummary> {
   for (let round = 0; round < MAX_EXPIRED_ROUNDS; round += 1) {
     const { data: expired, error } = await supabase
       .from("photos")
-      .select("id,storage_path")
+      .select("id,storage_path,thumb_path")
       .lte("expires_at", new Date().toISOString())
       .limit(DELETE_BATCH_SIZE);
 
@@ -35,7 +34,7 @@ export async function runPhotoCleanup(): Promise<CleanupSummary> {
 
     const { error: removeError } = await supabase.storage
       .from(PHOTOS_BUCKET)
-      .remove(expired.map((photo) => photo.storage_path));
+      .remove(expired.flatMap((photo) => (photo.thumb_path ? [photo.storage_path, photo.thumb_path] : [photo.storage_path])));
     if (removeError) throw new Error(removeError.message);
 
     const { error: deleteError } = await supabase
@@ -52,12 +51,22 @@ export async function runPhotoCleanup(): Promise<CleanupSummary> {
   return { deleted, orphans };
 }
 
+/** Orphan sweep over every event folder. */
 async function removeOrphanedObjects(
   supabase: ReturnType<typeof createSupabaseAdminClient>,
 ): Promise<number> {
-  const eventId = getEventId();
-  if (!eventId) return 0;
+  const { data: events, error } = await supabase.from("events").select("id");
+  if (error || !events) return 0;
 
+  let orphans = 0;
+  for (const event of events) orphans += await removeOrphansInFolder(supabase, event.id);
+  return orphans;
+}
+
+async function removeOrphansInFolder(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  eventId: string,
+): Promise<number> {
   const { data: objects, error: listError } = await supabase.storage
     .from(PHOTOS_BUCKET)
     .list(eventId, { limit: 1000, sortBy: { column: "created_at", order: "asc" } });
@@ -76,12 +85,13 @@ async function removeOrphanedObjects(
     const { data: known, error: knownError } = await supabase
       .from("photos")
       .select("storage_path")
-      .in("storage_path", chunk);
+      .in("storage_path", [...new Set(chunk.map(mainPath))]);
 
     if (knownError) continue;
 
     const knownPaths = new Set((known ?? []).map((row) => row.storage_path));
-    const orphanPaths = chunk.filter((path) => !knownPaths.has(path));
+    // A thumbnail belongs to `<slug>.jpg`; it is an orphan only when that collage row is gone.
+    const orphanPaths = chunk.filter((path) => !knownPaths.has(mainPath(path)));
     if (orphanPaths.length === 0) continue;
 
     const { error: removeError } = await supabase.storage.from(PHOTOS_BUCKET).remove(orphanPaths);
@@ -90,3 +100,6 @@ async function removeOrphanedObjects(
 
   return orphans;
 }
+
+const mainPath = (path: string) =>
+  path.endsWith(THUMB_SUFFIX) ? `${path.slice(0, -THUMB_SUFFIX.length)}.jpg` : path;

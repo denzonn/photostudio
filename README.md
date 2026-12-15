@@ -38,8 +38,9 @@ Respons sehat: `{"status":"ok","database":"connected","event":"active","storage"
 ## Alur pengguna
 
 ```
-/  ->  /setup (pilih template & kunci kamera)  ->  /capture (1 foto per slot -> kolase -> upload -> QR)
-/master (PIN admin)  ->  upload frame PNG + atur posisi foto
+/  ->  /setup (pilih event & kunci kamera)  ->  /capture (1 foto per slot -> kolase -> upload -> QR)
+/master (PIN admin)  ->  buat event (nama + template) + link/QR galeri, upload frame PNG + atur posisi foto
+/g/<kode>  ->  galeri tamu: semua foto event, lihat & unduh
 ```
 
 QR berisi `https://<domain>/p/<slug>`; saat dipindai, server membuat signed URL baru dan
@@ -54,7 +55,8 @@ src/
     capture/ setup/ p/    Halaman & link publik
   features/               Kode UI per fitur (client components)
     booth/                Sesi foto: kamera, kolase, upload, QR
-    setup/                Pemilihan template & kamera
+    setup/                Pemilihan event & kamera
+    gallery/              Galeri foto event untuk tamu
     master/               Upload template + editor posisi foto
     kiosk/                Gerbang PIN kiosk
   lib/                    Logika bersama, tanpa UI

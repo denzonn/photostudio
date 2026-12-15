@@ -20,12 +20,16 @@ const text = (body: Record<string, unknown>, key: string) =>
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-async function postImage(url: string, blob: Blob) {
+async function postImage(url: string, blob: Blob, extra?: { eventId: string; thumb: Blob | null }) {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const formData = new FormData();
     formData.append("image", blob, UPLOAD_FILE_NAME);
+    if (extra) {
+      formData.append("eventId", extra.eventId);
+      if (extra.thumb) formData.append("thumb", extra.thumb, "thumb.jpg");
+    }
     const response = await fetch(url, { method: "POST", body: formData, signal: controller.signal });
     return { response, body: await readJson(response) };
   } finally {
@@ -43,6 +47,7 @@ export type UploadResult =
  */
 export async function uploadCollage(
   blob: Blob,
+  extra: { eventId: string; thumb: Blob | null },
   isCancelled: () => boolean,
 ): Promise<UploadResult | null> {
   let lastError = "Kolase belum tersimpan di server.";
@@ -52,7 +57,7 @@ export async function uploadCollage(
 
     let retryable = true;
     try {
-      const { response, body } = await postImage("/api/photos", blob);
+      const { response, body } = await postImage("/api/photos", blob, extra);
       const sharePath = text(body, "sharePath");
       if (response.ok && sharePath) {
         return isCancelled() ? null : { ok: true, sharePath, expiresAt: text(body, "expiresAt") };

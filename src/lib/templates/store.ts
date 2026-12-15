@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import { isTemplateInUse } from "@/lib/events/store";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
   BUILTIN_TEMPLATE,
@@ -11,7 +12,7 @@ import {
 
 export type TemplateResult =
   | { ok: true; template?: PhotoTemplate }
-  | { ok: false; status: 400 | 404 | 502 | 503; error: string };
+  | { ok: false; status: 400 | 404 | 409 | 502 | 503; error: string };
 
 interface TemplateRow {
   id: string;
@@ -123,12 +124,15 @@ export async function updateTemplate(
   }
 }
 
-/** Deletes the row first (kiosks stop seeing it), then the frame file (best effort). */
+/** Deletes the row first (kiosks stop seeing it), then the frame file (best effort). Refused while an event uses it. */
 export async function deleteTemplate(id: string): Promise<TemplateResult> {
   if (id === BUILTIN_TEMPLATE.id) return BUILTIN_LOCKED;
   if (!UUID_PATTERN.test(id)) return NOT_FOUND;
 
   try {
+    if (await isTemplateInUse(id)) {
+      return { ok: false, status: 409, error: "Template masih dipakai event. Ganti template event itu dulu." };
+    }
     const supabase = createSupabaseAdminClient();
     const { data, error } = await supabase
       .from("templates")
