@@ -39,6 +39,8 @@ Respons sehat: `{"status":"ok","database":"connected","event":"active","storage"
 
 ```
 /  ->  /setup (pilih event & kunci kamera)  ->  /capture (1 foto per slot -> kolase -> upload -> QR)
+/display (monitor tamu, dibuka dari tombol "Layar tamu ↗" di /capture, browser yang sama)
+                        ->  kamera live layar penuh, hitung mundur, kilatan, kolase + QR; tanpa tombol
 /master (PIN admin)  ->  buat event (nama + template) + link/QR galeri, upload frame PNG + atur posisi foto
                         admin utama juga membuat akun admin photobooth (nama + PIN); tiap admin
                         hanya melihat event/template miliknya dan mengatur PIN kiosknya sendiri

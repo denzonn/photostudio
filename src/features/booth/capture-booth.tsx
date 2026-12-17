@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CAMERA_STORAGE_KEY, MIRROR_STORAGE_KEY } from "@/lib/client/storage-keys";
+import { openDisplayChannel, type DisplayMessage, type DisplayState } from "@/features/display/channel";
 import { fetchEventsWithTemplates, getSelectedEventId } from "@/lib/events/client";
 import type { KioskEvent } from "@/lib/events/model";
 import type { PhotoTemplate } from "@/lib/templates/model";
@@ -186,6 +187,47 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
       if (videoElement) videoElement.srcObject = null;
     };
   }, [stage]);
+
+  // ---- Guest monitor (/display) -----------------------------------------------------------
+
+  const displayState: DisplayState = {
+    stage,
+    template: { frameUrl: template.frameUrl, width: template.width, height: template.height, slots: template.slots },
+    photos,
+    currentShot,
+    countdown,
+    mirror: mirrorPreview,
+    qrDataUrl: qrCodeDataUrl,
+    uploadStatus,
+  };
+  const displayStateRef = useRef(displayState);
+  const displayChannelRef = useRef<BroadcastChannel | null>(null);
+
+  useEffect(() => {
+    const channel = openDisplayChannel();
+    if (!channel) return;
+    displayChannelRef.current = channel;
+    channel.onmessage = (message: MessageEvent<DisplayMessage>) => {
+      if (message.data.type === "hello") {
+        channel.postMessage({ type: "state", state: displayStateRef.current } satisfies DisplayMessage);
+      }
+    };
+    return () => {
+      channel.postMessage({ type: "closed" } satisfies DisplayMessage);
+      channel.close();
+      displayChannelRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    displayStateRef.current = displayState;
+    displayChannelRef.current?.postMessage({ type: "state", state: displayState } satisfies DisplayMessage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- displayState is rebuilt from exactly these values
+  }, [stage, photos, currentShot, countdown, mirrorPreview, qrCodeDataUrl, uploadStatus]);
+
+  function openGuestDisplay() {
+    window.open("/display", "photobooth-display", "popup,width=1280,height=720");
+  }
 
   // ---- QR -------------------------------------------------------------------------------
 
@@ -446,6 +488,9 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
             ← Kembali ke foto
           </button>
         )}
+        <button className="capture-review-back" type="button" onClick={openGuestDisplay}>
+          Layar tamu ↗
+        </button>
         <span className="setup-step">{stage === "capture" ? "PENGAMBILAN FOTO" : "PRATINJAU HASIL"}</span>
       </header>
 
