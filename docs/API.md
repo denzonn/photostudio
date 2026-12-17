@@ -21,6 +21,8 @@ Endpoint yang mengubah data (`POST`) mewajibkan header `Origin` sama dengan `Hos
 | `GET /api/events` | – (admin: + kode galeri & jumlah foto) | Daftar event |
 | `POST /api/events` | same-origin + sesi admin | Buat event `{ name, templateId, retentionDays }` |
 | `PATCH /api/events/[id]` | same-origin + sesi admin | Ubah `name`, `templateId`, `isActive`, `retentionDays` |
+| `GET /api/events/[id]/photos?before=` | sesi admin | Foto event (sama seperti galeri), untuk dikelola di `/master` |
+| `DELETE /api/events/[id]/photos` | same-origin + sesi admin | `{ slugs: string[] }` (1–100): hapus permanen baris + file foto & thumbnail |
 | `GET /api/gallery/[code]?before=` | – (kode = rahasia) | Satu halaman (48) foto event, terbaru dulu, thumbnail signed URL 1 jam |
 | `GET /g/[code]` | – | Halaman galeri untuk tamu (noindex) |
 | `GET /api/templates` | – | Daftar template: bawaan dulu, lalu hasil upload |

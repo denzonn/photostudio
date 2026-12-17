@@ -1807,3 +1807,66 @@ h1 em {
 .capture-review-next {
   padding: 0 18px;
 }
+
+/* ---- Event photos (/master): select & delete ---- */
+
+.event-photos {
+  grid-column: 1 / -1;
+  padding: 23px;
+  border: 1px solid var(--line);
+  background: rgba(255, 253, 248, 0.66);
+}
+
+.event-photos-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.event-photos-bar .master-check {
+  margin: 0;
+}
+
+.event-photos-bar .master-delete {
+  margin-left: auto;
+  padding: 0 16px;
+}
+
+.event-photos-grid {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+
+.event-photo {
+  position: relative;
+  display: block;
+  border: 3px solid transparent;
+  background: #eee7db;
+  cursor: pointer;
+}
+
+.event-photo.is-selected {
+  border-color: var(--red);
+}
+
+.event-photo input {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--red);
+}
+
+.event-photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.event-photo-time {
+  display: block;
+  padding: 4px 6px;
+  color: var(--muted);
+  font-size: 10px;
+}

@@ -1,13 +1,17 @@
 // Smoke test for the production build (run `npm run build` first).
 // Usage: node scripts/smoke-test.mjs
+// PINs saved in /master (table `settings`) override the test PINs below. In that case pass the real ones:
+//   SMOKE_KIOSK_PIN=<kiosk PIN> SMOKE_ADMIN_PIN=<admin PIN> node scripts/smoke-test.mjs
 // Does NOT write photos to Supabase and does NOT run the cleanup job.
 import { spawn, execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const port = 3111;
 const base = `http://localhost:${port}`;
-const pinHash = execFileSync("node", ["scripts/hash-pin.mjs", "4242"]).toString().trim();
-const adminPinHash = execFileSync("node", ["scripts/hash-pin.mjs", "8686"]).toString().trim();
+const kioskPin = process.env.SMOKE_KIOSK_PIN || "4242";
+const adminPin = process.env.SMOKE_ADMIN_PIN || "8686";
+const pinHash = execFileSync("node", ["scripts/hash-pin.mjs", kioskPin]).toString().trim();
+const adminPinHash = execFileSync("node", ["scripts/hash-pin.mjs", adminPin]).toString().trim();
 const server = spawn("node", ["node_modules/next/dist/bin/next", "start", "-p", String(port)], {
   env: { ...process.env, KIOSK_PIN_HASH: pinHash, KIOSK_AUTH_ENABLED: "true", ADMIN_PIN_HASH: adminPinHash },
   stdio: "ignore",
@@ -37,9 +41,9 @@ try {
   check("Upload without cookie -> 401", (await call("POST", "/api/photos", { headers: { ...origin, "Content-Type": "text/plain" }, body: "x" })).status === 401);
   check("Upload without Origin -> 403", (await call("POST", "/api/photos", { headers: { "Content-Type": "text/plain" }, body: "x" })).status === 403);
   check("Login wrong PIN -> 401", (await call("POST", "/api/kiosk/session", { headers: json, body: '{"pin":"0000"}' })).status === 401);
-  check("Login without Origin -> 403", (await call("POST", "/api/kiosk/session", { headers: { "Content-Type": "application/json" }, body: '{"pin":"4242"}' })).status === 403);
+  check("Login without Origin -> 403", (await call("POST", "/api/kiosk/session", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: kioskPin }) })).status === 403);
 
-  const login = await call("POST", "/api/kiosk/session", { headers: json, body: '{"pin":"4242"}' });
+  const login = await call("POST", "/api/kiosk/session", { headers: json, body: JSON.stringify({ pin: kioskPin }) });
   const setCookie = login.headers.get("set-cookie") ?? "";
   check("Login correct PIN -> 200 + HttpOnly cookie", login.status === 200 && /HttpOnly/i.test(setCookie) && /SameSite=strict/i.test(setCookie));
   const cookie = setCookie.split(";")[0];
@@ -72,7 +76,7 @@ try {
   check("Template upload without Origin -> 403", (await call("POST", "/api/templates", { body: new FormData() })).status === 403);
   check("Admin login wrong PIN -> 401", (await call("POST", "/api/admin/session", { headers: json, body: '{"pin":"4242"}' })).status === 401);
 
-  const adminLogin = await call("POST", "/api/admin/session", { headers: json, body: '{"pin":"8686"}' });
+  const adminLogin = await call("POST", "/api/admin/session", { headers: json, body: JSON.stringify({ pin: adminPin }) });
   const adminCookie = (adminLogin.headers.get("set-cookie") ?? "").split(";")[0];
   check("Admin login correct PIN -> 200", adminLogin.status === 200 && adminCookie.startsWith("admin_session="));
   const admin = { ...origin, Cookie: adminCookie };
@@ -124,6 +128,16 @@ try {
   check("Create event with bad template -> 400", (await call("POST", "/api/events", { headers: { ...json, Cookie: adminCookie }, body: '{"name":"x","templateId":"nope"}' })).status === 400);
   check("Create event with 31 retention days -> 400", (await call("POST", "/api/events", { headers: { ...json, Cookie: adminCookie }, body: '{"name":"x","templateId":"builtin-natal-2026","retentionDays":31}' })).status === 400);
   check("PATCH unknown event -> 404", (await call("PATCH", "/api/events/not-a-uuid", { headers: { ...json, Cookie: adminCookie }, body: '{"name":"x"}' })).status === 404);
+  const anyEventId = adminEvents.events?.[0]?.id ?? "00000000-0000-4000-8000-000000000000";
+  check("Event photos without admin -> 401", (await call("GET", `/api/events/${anyEventId}/photos`)).status === 401);
+  check("Event photos as admin (no Origin) -> 200", (await call("GET", `/api/events/${anyEventId}/photos`, { headers: { Cookie: adminCookie } })).status === 200);
+  const delPhotos = (body, headers = { ...json, Cookie: adminCookie }) => call("DELETE", `/api/events/${anyEventId}/photos`, { headers, body: JSON.stringify(body) });
+  check("Delete photos without admin -> 401", (await delPhotos({ slugs: ["a"] }, json)).status === 401);
+  check("Delete photos with empty list -> 400", (await delPhotos({ slugs: [] })).status === 400);
+  check("Delete photos with malformed slug -> 400", (await delPhotos({ slugs: ["../x"] })).status === 400);
+  check("Delete photos with non-array -> 400", (await delPhotos({ slugs: "abc" })).status === 400);
+  check("Delete >100 photos -> 400", (await delPhotos({ slugs: Array(101).fill("A".repeat(22)) })).status === 400);
+
   check("Gallery with malformed code -> 404", (await call("GET", "/api/gallery/abc")).status === 404);
   check("Gallery with unknown code -> 404", (await call("GET", "/api/gallery/000000000000000000000000")).status === 404);
   const firstCode = adminEvents.events?.[0]?.galleryCode;

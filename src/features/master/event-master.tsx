@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { MAX_EVENT_NAME, type AdminEvent } from "@/lib/events/model";
 import { fetchTemplates } from "@/lib/templates/client";
 import { BUILTIN_TEMPLATE, type PhotoTemplate } from "@/lib/templates/model";
+import EventPhotos from "./event-photos";
 
 interface Draft {
   id?: string;
@@ -219,6 +220,7 @@ export default function EventMaster() {
           <p className="camera-help">Simpan event dulu untuk mendapatkan link dan QR galeri.</p>
         )}
       </div>
+      {current && <EventPhotos eventId={current.id} onDeleted={() => void reload(current.id)} />}
     </section>
   );
 }

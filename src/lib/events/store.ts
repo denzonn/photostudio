@@ -1,6 +1,6 @@
 import "server-only";
 
-import { PHOTOS_BUCKET } from "@/lib/photos/constants";
+import { PHOTOS_BUCKET, PHOTO_SLUG_PATTERN } from "@/lib/photos/constants";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
   GALLERY_CODE_PATTERN,
@@ -143,16 +143,23 @@ export type GalleryResult =
  * One page of an event's downloadable photos, newest first, with short-lived signed thumbnail URLs.
  * Photos without a thumbnail (uploaded before thumbnails existed) fall back to the full collage.
  */
-export async function getGalleryPage(code: string, before: string | null): Promise<GalleryResult> {
+export async function getGalleryPage(
+  key: { galleryCode: string } | { eventId: string },
+  before: string | null,
+): Promise<GalleryResult> {
   const notFound = { ok: false, status: 404, error: "Galeri tidak ditemukan." } as const;
-  if (!GALLERY_CODE_PATTERN.test(code)) return notFound;
+  const [column, value, pattern] =
+    "galleryCode" in key
+      ? (["gallery_code", key.galleryCode, GALLERY_CODE_PATTERN] as const)
+      : (["id", key.eventId, UUID_PATTERN] as const);
+  if (!pattern.test(value)) return notFound;
 
   try {
     const supabase = createSupabaseAdminClient();
     const { data: event, error: eventError } = await supabase
       .from("events")
       .select("id,name")
-      .eq("gallery_code", code)
+      .eq(column, value)
       .maybeSingle();
     if (eventError) throw new Error(eventError.message);
     if (!event) return notFound;
@@ -193,5 +200,47 @@ export async function getGalleryPage(code: string, before: string | null): Promi
   } catch (error) {
     logError("Gallery lookup failed", error);
     return { ok: false, status: 503, error: "Galeri sedang tidak tersedia. Coba lagi nanti." };
+  }
+}
+
+export const MAX_DELETE_PHOTOS = 100;
+
+export type DeletePhotosResult =
+  | { ok: true; deleted: number }
+  | { ok: false; status: 400 | 404 | 502 | 503; error: string };
+
+/**
+ * Permanently deletes photos of one event (admin). Rows go first, so the photos vanish from the
+ * gallery and their QR links at once; storage files are removed next (the daily cleanup sweeps any
+ * file this misses). Slugs of other events are ignored.
+ */
+export async function deleteEventPhotos(eventId: string, slugs: string[]): Promise<DeletePhotosResult> {
+  if (!UUID_PATTERN.test(eventId)) return { ok: false, status: 404, error: "Event tidak ditemukan." };
+  if (slugs.length === 0 || slugs.length > MAX_DELETE_PHOTOS || !slugs.every((slug) => PHOTO_SLUG_PATTERN.test(slug))) {
+    return { ok: false, status: 400, error: `Pilih 1–${MAX_DELETE_PHOTOS} foto yang valid.` };
+  }
+
+  try {
+    const supabase = createSupabaseAdminClient();
+    const { data: rows, error } = await supabase
+      .from("photos")
+      .delete()
+      .eq("event_id", eventId)
+      .in("slug", slugs)
+      .select("storage_path,thumb_path");
+    if (error) {
+      logError("Photo delete failed", error);
+      return { ok: false, status: 502, error: "Foto belum dapat dihapus." };
+    }
+
+    const paths = rows.flatMap((row) => (row.thumb_path ? [row.storage_path, row.thumb_path] : [row.storage_path]));
+    if (paths.length) {
+      const { error: removeError } = await supabase.storage.from(PHOTOS_BUCKET).remove(paths);
+      if (removeError) logError("Photo file removal failed (cleanup will retry)", removeError);
+    }
+    return { ok: true, deleted: rows.length };
+  } catch (error) {
+    logError("Photo delete failed", error);
+    return UNAVAILABLE;
   }
 }

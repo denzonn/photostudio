@@ -1,0 +1,39 @@
+import { NextResponse } from "next/server";
+import { isAdminRequest, requireAdmin } from "@/lib/auth/session";
+import { deleteEventPhotos, getGalleryPage } from "@/lib/events/store";
+import { jsonError } from "@/lib/http/responses";
+
+type Context = { params: Promise<{ id: string }> };
+const NO_STORE = { "Cache-Control": "no-store" };
+
+/**
+ * GET /api/events/[id]/photos?before=<ISO> (admin): same pages as the public gallery, by event id.
+ * No same-origin check: browsers omit `Origin` on same-origin GETs (the cookie is SameSite=strict).
+ */
+export async function GET(request: Request, context: Context) {
+  if (!(await isAdminRequest(request))) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
+  const before = new URL(request.url).searchParams.get("before");
+  const result = await getGalleryPage({ eventId: (await context.params).id }, before);
+  if (!result.ok) return jsonError(result.error, result.status, NO_STORE);
+  return NextResponse.json(result.page, { headers: NO_STORE });
+}
+
+/** DELETE /api/events/[id]/photos (admin): JSON `{ slugs: string[] }`, 1–100 photos, permanent. */
+export async function DELETE(request: Request, context: Context) {
+  const denied = await requireAdmin(request);
+  if (denied) return denied;
+
+  let slugs: unknown;
+  try {
+    slugs = ((await request.json()) as { slugs?: unknown })?.slugs;
+  } catch {
+    return jsonError("Permintaan tidak valid.", 400);
+  }
+  if (!Array.isArray(slugs) || !slugs.every((slug) => typeof slug === "string")) {
+    return jsonError("Daftar foto tidak valid.", 400);
+  }
+
+  const result = await deleteEventPhotos((await context.params).id, slugs);
+  if (!result.ok) return jsonError(result.error, result.status);
+  return NextResponse.json({ deleted: result.deleted });
+}
