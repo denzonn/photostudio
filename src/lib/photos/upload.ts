@@ -1,5 +1,6 @@
 import "server-only";
 
+import { withScope, type DataScope } from "@/lib/auth/scope";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { PHOTOS_BUCKET, THUMB_SUFFIX } from "./constants";
 import { createPhotoSlug } from "./identity";
@@ -28,16 +29,17 @@ export type StorePhotoResult =
 export async function storePhoto(
   eventId: string,
   bytes: Buffer,
-  thumb: Buffer | null = null,
+  thumb: Buffer | null,
+  scope: DataScope,
 ): Promise<StorePhotoResult> {
   try {
     const supabase = createSupabaseAdminClient();
 
-    const { data: event, error: eventError } = await supabase
-      .from("events")
-      .select("id,is_active,retention_days,max_photos")
-      .eq("id", eventId)
-      .maybeSingle();
+    // A kiosk may only upload to its owner's events.
+    const { data: event, error: eventError } = await withScope(
+      supabase.from("events").select("id,is_active,retention_days,max_photos").eq("id", eventId),
+      scope,
+    ).maybeSingle();
 
     if (eventError) {
       console.error("Photo upload event lookup failed:", eventError.message);

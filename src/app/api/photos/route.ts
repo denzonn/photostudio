@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isKioskRequest } from "@/lib/auth/session";
+import { getKioskOwner } from "@/lib/auth/session";
 import { getEventId } from "@/lib/config/event";
 import { UUID_PATTERN } from "@/lib/events/model";
 import { jsonError } from "@/lib/http/responses";
@@ -17,7 +17,8 @@ export const maxDuration = 30;
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
 
-  if (!(await isKioskRequest(request))) {
+  const kiosk = await getKioskOwner(request);
+  if (!kiosk) {
     return jsonError("Sesi kiosk berakhir. Muat ulang halaman dan masukkan PIN.", 401);
   }
 
@@ -64,7 +65,7 @@ export async function POST(request: Request) {
     if (!hasJpegSignature(thumb)) return jsonError("Thumbnail tidak valid.", 400);
   }
 
-  const result = await storePhoto(eventId, bytes, thumb);
+  const result = await storePhoto(eventId, bytes, thumb, kiosk);
   if (!result.ok) {
     const headers = result.retryAfterSeconds
       ? { "Retry-After": String(result.retryAfterSeconds) }

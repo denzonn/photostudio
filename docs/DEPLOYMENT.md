@@ -12,7 +12,8 @@
    Migration `202612150001_templates.sql` menambah tabel `templates` dan bucket `templates` (public, PNG, 5 MiB)
    untuk halaman `/master`; `202612160001_event_gallery.sql` menambah `events.template_id` dan
    `events.gallery_code` (link galeri); `202612170001_settings.sql` membuat tabel `settings` untuk PIN yang
-   diatur dari `/master` (menimpa `KIOSK_PIN_HASH`, `KIOSK_AUTH_ENABLED`, `ADMIN_PIN_HASH` di env). Project yang sudah berjalan cukup `supabase db push` lagi, atau
+   diatur dari `/master` (menimpa `KIOSK_PIN_HASH`, `ADMIN_PIN_HASH` di env); `202612170002_admins.sql` membuat
+   tabel `admins` (admin photobooth) dan kolom `owner_id` di `events`/`templates`. Project yang sudah berjalan cukup `supabase db push` lagi, atau
    jalankan isi file-file tersebut di SQL Editor.
 3. Ambil UUID event aktif (SQL Editor): `select id, name, retention_days, max_photos from public.events where is_active;`
 4. Ambil kunci di *Project Settings → API Keys*: **Project URL** dan **service_role / secret key**.
@@ -28,9 +29,8 @@ Set di Vercel (*Settings → Environment Variables*, Production + Preview) dan d
 | `NEXT_PUBLIC_EVENT_ID` | – | Cadangan untuk kiosk lama. Event sekarang dibuat di `/master` dan dipilih di `/setup`. |
 | `SUPABASE_TARGET` | – | `hosted` di produksi / `local` di lokal. Guard agar tidak salah target. |
 | `CRON_SECRET` | ✅ prod | String acak ≥ 32 karakter; dikirim Vercel sebagai Bearer ke cron |
-| `KIOSK_AUTH_ENABLED` | – | Nilai awal saklar PIN kiosk. Setelah diatur di `/master` (bagian PIN), nilai di database yang berlaku. |
-| `KIOSK_PIN_HASH` | jika PIN aktif | Buat dengan `node scripts/hash-pin.mjs <PIN>` |
-| `SESSION_SECRET` | jika PIN aktif / `/master` dipakai | String acak ≥ 32 karakter untuk menandatangani cookie |
+| `KIOSK_PIN_HASH` | – | PIN kiosk awal admin utama. Buat dengan `node scripts/hash-pin.mjs <PIN>`; bisa juga diatur di `/master`. |
+| `SESSION_SECRET` | ✅ | String acak ≥ 32 karakter untuk menandatangani cookie |
 | `ADMIN_PIN_HASH` | untuk `/master` (login pertama) | PIN admin halaman master template. Buat dengan `node scripts/hash-pin.mjs <PIN>`. Kosong = `/master` tidak bisa dipakai. |
 | `NEXT_PUBLIC_LOCAL_ARCHIVE_ENABLED` | – | Jangan set di Vercel. `true` hanya untuk server lokal sendiri. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_URL` | – | Belum dipakai kode (dicadangkan). |
@@ -56,7 +56,7 @@ Membuat string acak: `node -e "console.log(require('crypto').randomBytes(32).toS
 - [ ] Uji jaringan buruk: putuskan Wi-Fi saat upload; tombol "Coba simpan online lagi" muncul
 - [ ] Izin kamera diberikan; kamera sudah dikunci di `/setup`
 - [ ] Jalankan 30+ sesi berturut-turut tanpa reload
-- [ ] (Jika perlu) aktifkan `KIOSK_AUTH_ENABLED=true` + redeploy
+- [ ] Admin photobooth yang bertugas sudah membuat PIN kiosk sendiri di `/master` dan membuat eventnya
 
 ## 5. Troubleshooting
 
@@ -64,7 +64,7 @@ Membuat string acak: `node -e "console.log(require('crypto').randomBytes(32).toS
 | --- | --- | --- |
 | Upload 503, `/api/health` 503 `database: unavailable` | `SUPABASE_SERVICE_ROLE_KEY` salah (mis. anon key / terpotong), URL salah, atau project di-pause | Salin ulang key, cek URL, buka dashboard Supabase untuk *Restore*, **redeploy** |
 | `/api/health` → `not_configured` | Env belum ada | Lengkapi env lalu redeploy |
-| Upload 401 "Sesi kiosk berakhir" | `KIOSK_AUTH_ENABLED=true` tapi belum login / `SESSION_SECRET` kosong | Muat ulang halaman, masukkan PIN |
+| Upload 401 "Sesi kiosk berakhir" | Belum login, PIN kiosk diganti, akun dinonaktifkan, atau `SESSION_SECRET` kosong | Muat ulang halaman, masukkan PIN |
 | Login PIN selalu salah | `KIOSK_PIN_HASH` bukan hasil `scripts/hash-pin.mjs` | Buat ulang hash, set, redeploy |
 | Upload 409 | Event tidak aktif atau `max_photos` tercapai | Perbarui baris `events` |
 | Upload 429 | > 20 upload/menit | Tunggu; periksa apakah ada trafik tak wajar |

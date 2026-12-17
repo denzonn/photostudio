@@ -1,14 +1,28 @@
 import { NextResponse } from "next/server";
-import { ADMIN_SESSION, handlePinLogin, isAdminRequest } from "@/lib/auth/session";
+import { ADMIN_SESSION, clearSessionCookie, getAdminSession, handlePinLogin } from "@/lib/auth/session";
+import { isSameOrigin } from "@/lib/http/same-origin";
+import { jsonError } from "@/lib/http/responses";
 
-/** GET: is this browser logged in to /master? POST { pin }: log in (sets `admin_session`). */
+const NO_STORE = { "Cache-Control": "no-store" };
+
+/** GET: who is logged in to /master. POST { pin }: log in. DELETE: log out. */
 export async function GET(request: Request) {
+  const session = await getAdminSession(request);
   return NextResponse.json(
-    { authenticated: await isAdminRequest(request) },
-    { headers: { "Cache-Control": "no-store" } },
+    session
+      ? { authenticated: true, role: session.isSuper ? "super" : "admin", name: session.name }
+      : { authenticated: false },
+    { headers: NO_STORE },
   );
 }
 
 export async function POST(request: Request) {
   return handlePinLogin(request, ADMIN_SESSION);
+}
+
+export async function DELETE(request: Request) {
+  if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
+  const response = NextResponse.json({ authenticated: false }, { headers: NO_STORE });
+  clearSessionCookie(response, ADMIN_SESSION);
+  return response;
 }

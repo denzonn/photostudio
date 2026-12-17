@@ -13,7 +13,7 @@ const adminPin = process.env.SMOKE_ADMIN_PIN || "8686";
 const pinHash = execFileSync("node", ["scripts/hash-pin.mjs", kioskPin]).toString().trim();
 const adminPinHash = execFileSync("node", ["scripts/hash-pin.mjs", adminPin]).toString().trim();
 const server = spawn("node", ["node_modules/next/dist/bin/next", "start", "-p", String(port)], {
-  env: { ...process.env, KIOSK_PIN_HASH: pinHash, KIOSK_AUTH_ENABLED: "true", ADMIN_PIN_HASH: adminPinHash },
+  env: { ...process.env, KIOSK_PIN_HASH: pinHash, ADMIN_PIN_HASH: adminPinHash },
   stdio: "ignore",
 });
 
@@ -80,6 +80,22 @@ try {
   const adminCookie = (adminLogin.headers.get("set-cookie") ?? "").split(";")[0];
   check("Admin login correct PIN -> 200", adminLogin.status === 200 && adminCookie.startsWith("admin_session="));
   const admin = { ...origin, Cookie: adminCookie };
+  const who = await (await call("GET", "/api/admin/session", { headers: { Cookie: adminCookie } })).json();
+  check("Admin session reports the main admin", who.authenticated === true && who.role === "super", JSON.stringify(who));
+
+  // ---- Photobooth admin accounts (no writes: every mutation fails auth or validation) ----
+  check("List admins without admin -> 401", (await call("GET", "/api/admins", { headers: { Cookie: cookie } })).status === 401);
+  const adminList = await call("GET", "/api/admins", { headers: { Cookie: adminCookie } });
+  check("List admins as main admin -> 200", adminList.status === 200 && Array.isArray((await adminList.json()).admins), `status ${adminList.status}`);
+  const adminPost = (body, headers = { ...json, Cookie: adminCookie }) => call("POST", "/api/admins", { headers, body: JSON.stringify(body) });
+  check("Create admin without admin -> 401", (await adminPost({ name: "x", pin: "123456" }, json)).status === 401);
+  check("Create admin without Origin -> 403", (await adminPost({ name: "x", pin: "123456" }, { "Content-Type": "application/json", Cookie: adminCookie })).status === 403);
+  check("Create admin with empty name -> 400", (await adminPost({ name: " ", pin: "123456" })).status === 400);
+  check("Create admin with 5-digit PIN -> 400", (await adminPost({ name: "x", pin: "12345" })).status === 400);
+  check("PATCH unknown admin -> 404", (await call("PATCH", "/api/admins/00000000-0000-4000-8000-000000000000", { headers: { ...json, Cookie: adminCookie }, body: '{"name":"x"}' })).status === 404);
+  check("Forged admin owner cookie rejected", (await (await call("GET", "/api/admin/session", { headers: { Cookie: adminCookie.replace("admin_session=super", "admin_session=00000000-0000-4000-8000-000000000000") } })).json()).authenticated === false);
+  const logout = await call("DELETE", "/api/admin/session", { headers: { ...origin, Cookie: adminCookie } });
+  check("Logout clears the admin cookie", logout.status === 200 && /admin_session=;/.test(logout.headers.get("set-cookie") ?? ""));
   const slotsOk = JSON.stringify([{ cx: 0.5, cy: 0.5, w: 0.5, h: 0.3, rotation: 0 }]);
 
   const fakePng = new FormData();
@@ -118,9 +134,10 @@ try {
   }
 
   // ---- Events / gallery (no writes: every mutation fails validation or auth) ----
-  const kioskEvents = await call("GET", "/api/events");
+  check("GET /api/events without session -> 401", (await call("GET", "/api/events")).status === 401);
+  const kioskEvents = await call("GET", "/api/events", { headers: { Cookie: cookie } });
   const kioskEventList = (await kioskEvents.json()).events ?? [];
-  check("GET /api/events = 200 without gallery codes", kioskEvents.status === 200 && kioskEventList.every((e) => !("galleryCode" in e)), `status ${kioskEvents.status}, ${kioskEventList.length} events`);
+  check("GET /api/events as kiosk = 200 without gallery codes", kioskEvents.status === 200 && kioskEventList.every((e) => !("galleryCode" in e)), `status ${kioskEvents.status}, ${kioskEventList.length} events`);
   const adminEvents = await (await call("GET", "/api/events", { headers: { Cookie: adminCookie } })).json();
   check("GET /api/events as admin includes gallery codes", (adminEvents.events ?? []).every((e) => /^[0-9a-f]{24}$/.test(e.galleryCode)));
   check("Create event without admin -> 401", (await call("POST", "/api/events", { headers: json, body: '{"name":"x","templateId":"builtin-natal-2026"}' })).status === 401);
@@ -153,9 +170,8 @@ try {
   check("Change PIN without admin -> 401", (await call("PUT", "/api/admin/pins", { headers: json, body: '{"kioskPin":"1234"}' })).status === 401);
   const pinPut = (body) => call("PUT", "/api/admin/pins", { headers: { ...json, Cookie: adminCookie }, body: JSON.stringify(body) });
   check("Kiosk PIN with letters -> 400", (await pinPut({ kioskPin: "12ab" })).status === 400);
-  check("Kiosk PIN too short -> 400", (await pinPut({ kioskPin: "123" })).status === 400);
+  check("Kiosk PIN too short (5 digits) -> 400", (await pinPut({ kioskPin: "12345" })).status === 400);
   check("Admin PIN change with wrong current PIN -> 400", (await pinPut({ adminPin: "123456", currentAdminPin: "0000" })).status === 400);
-  check("Non-boolean kiosk switch -> 400", (await pinPut({ kioskAuthEnabled: "yes" })).status === 400);
   check("Empty PIN change -> 400", (await pinPut({})).status === 400);
 
   check("PATCH built-in template -> 400", (await call("PATCH", "/api/templates/builtin-natal-2026", { headers: { ...admin, "Content-Type": "application/json" }, body: JSON.stringify({ name: "x" }) })).status === 400);

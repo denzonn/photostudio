@@ -3,8 +3,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 /**
- * PIN gate. Default: the optional kiosk gate for `/setup` and `/capture` (controlled server-side
- * by `KIOSK_AUTH_ENABLED`). With `endpoint="/api/admin/session"` it guards `/master`.
+ * PIN gate. Default: the kiosk gate for `/setup` and `/capture` (the PIN decides whose events
+ * the kiosk shows). With `endpoint="/api/admin/session"` it guards `/master`.
  */
 export default function KioskGate({
   children,

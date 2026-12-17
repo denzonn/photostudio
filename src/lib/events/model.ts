@@ -15,6 +15,8 @@ export interface KioskEvent {
 export interface AdminEvent extends KioskEvent {
   galleryCode: string;
   photoCount: number;
+  /** Photobooth admin who owns it; null = main admin. */
+  ownerName: string | null;
 }
 
 export interface GalleryPhoto {

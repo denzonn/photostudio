@@ -1,5 +1,6 @@
 import "server-only";
 
+import { withScope, ownerForNewRow, type DataScope } from "@/lib/auth/scope";
 import { PHOTOS_BUCKET, PHOTO_SLUG_PATTERN } from "@/lib/photos/constants";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
@@ -21,10 +22,13 @@ interface EventRow {
   is_active: boolean;
   retention_days: number;
   gallery_code: string;
+  owner_id: string | null;
   photos?: { count: number }[];
+  admins?: { name: string } | { name: string }[] | null;
 }
 
-const COLUMNS = "id,name,template_id,is_active,retention_days,gallery_code";
+const COLUMNS = "id,name,template_id,is_active,retention_days,gallery_code,owner_id";
+const ADMIN_COLUMNS = `${COLUMNS},photos(count),admins(name)`;
 const GALLERY_PAGE_SIZE = 48;
 const THUMB_URL_SECONDS = 60 * 60;
 const UNAVAILABLE = { ok: false, status: 503, error: "API acara sedang tidak tersedia." } as const;
@@ -41,6 +45,7 @@ const toAdmin = (row: EventRow): AdminEvent => ({
   ...toKiosk(row),
   galleryCode: row.gallery_code,
   photoCount: row.photos?.[0]?.count ?? 0,
+  ownerName: (Array.isArray(row.admins) ? row.admins[0]?.name : row.admins?.name) ?? null,
 });
 
 function logError(label: string, error: unknown) {
@@ -48,53 +53,56 @@ function logError(label: string, error: unknown) {
   console.error(`${label}:`, String(message));
 }
 
-/** Newest first. Throws when the DB is unreachable (callers turn it into 503). */
-export async function listKioskEvents(): Promise<KioskEvent[]> {
+/** The kiosk owner's events, newest first. Throws when the DB is unreachable (callers turn it into 503). */
+export async function listKioskEvents(scope: DataScope): Promise<KioskEvent[]> {
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
-    .from("events")
-    .select(COLUMNS)
+  const { data, error } = await withScope(supabase.from("events").select(COLUMNS), scope)
     .order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
-  return (data as EventRow[]).map(toKiosk);
+  return (data as unknown as EventRow[]).map(toKiosk);
 }
 
-export async function listAdminEvents(): Promise<AdminEvent[]> {
+export async function listAdminEvents(scope: DataScope): Promise<AdminEvent[]> {
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
-    .from("events")
-    .select(`${COLUMNS},photos(count)`)
+  const { data, error } = await withScope(supabase.from("events").select(ADMIN_COLUMNS), scope)
     .order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
-  return (data as EventRow[]).map(toAdmin);
+  return (data as unknown as EventRow[]).map(toAdmin);
 }
 
-export async function createEvent(input: {
-  name: string;
-  templateId: string;
-  retentionDays: number;
-}): Promise<EventResult> {
+/** The caller must have checked that the template is visible to `scope`. */
+export async function createEvent(
+  input: { name: string; templateId: string; retentionDays: number },
+  scope: DataScope,
+): Promise<EventResult> {
   try {
     const supabase = createSupabaseAdminClient();
     const { data, error } = await supabase
       .from("events")
-      .insert({ name: input.name, template_id: input.templateId, retention_days: input.retentionDays })
-      .select(COLUMNS)
+      .insert({
+        name: input.name,
+        template_id: input.templateId,
+        retention_days: input.retentionDays,
+        owner_id: ownerForNewRow(scope),
+      })
+      .select(ADMIN_COLUMNS)
       .single();
     if (error || !data) {
       logError("Event insert failed", error ?? "no row");
       return { ok: false, status: 502, error: "Event belum dapat disimpan." };
     }
-    return { ok: true, event: toAdmin(data as EventRow) };
+    return { ok: true, event: toAdmin(data as unknown as EventRow) };
   } catch (error) {
     logError("Event create failed", error);
     return UNAVAILABLE;
   }
 }
 
+/** Events outside `scope` answer 404 (their existence is not revealed). */
 export async function updateEvent(
   id: string,
   changes: { name?: string; templateId?: string; isActive?: boolean; retentionDays?: number },
+  scope: DataScope,
 ): Promise<EventResult> {
   if (!UUID_PATTERN.test(id)) return { ok: false, status: 404, error: "Event tidak ditemukan." };
 
@@ -106,18 +114,15 @@ export async function updateEvent(
 
   try {
     const supabase = createSupabaseAdminClient();
-    const { data, error } = await supabase
-      .from("events")
-      .update(row)
-      .eq("id", id)
-      .select(`${COLUMNS},photos(count)`)
+    const { data, error } = await withScope(supabase.from("events").update(row).eq("id", id), scope)
+      .select(ADMIN_COLUMNS)
       .maybeSingle();
     if (error) {
       logError("Event update failed", error);
       return { ok: false, status: 502, error: "Event belum dapat disimpan." };
     }
     if (!data) return { ok: false, status: 404, error: "Event tidak ditemukan." };
-    return { ok: true, event: toAdmin(data as EventRow) };
+    return { ok: true, event: toAdmin(data as unknown as EventRow) };
   } catch (error) {
     logError("Event update failed", error);
     return UNAVAILABLE;
@@ -144,7 +149,7 @@ export type GalleryResult =
  * Photos without a thumbnail (uploaded before thumbnails existed) fall back to the full collage.
  */
 export async function getGalleryPage(
-  key: { galleryCode: string } | { eventId: string },
+  key: { galleryCode: string } | { eventId: string; scope: DataScope },
   before: string | null,
 ): Promise<GalleryResult> {
   const notFound = { ok: false, status: 404, error: "Galeri tidak ditemukan." } as const;
@@ -156,10 +161,8 @@ export async function getGalleryPage(
 
   try {
     const supabase = createSupabaseAdminClient();
-    const { data: event, error: eventError } = await supabase
-      .from("events")
-      .select("id,name")
-      .eq(column, value)
+    const lookup = supabase.from("events").select("id,name").eq(column, value);
+    const { data: event, error: eventError } = await ("scope" in key ? withScope(lookup, key.scope) : lookup)
       .maybeSingle();
     if (eventError) throw new Error(eventError.message);
     if (!event) return notFound;
@@ -214,7 +217,11 @@ export type DeletePhotosResult =
  * gallery and their QR links at once; storage files are removed next (the daily cleanup sweeps any
  * file this misses). Slugs of other events are ignored.
  */
-export async function deleteEventPhotos(eventId: string, slugs: string[]): Promise<DeletePhotosResult> {
+export async function deleteEventPhotos(
+  eventId: string,
+  slugs: string[],
+  scope: DataScope,
+): Promise<DeletePhotosResult> {
   if (!UUID_PATTERN.test(eventId)) return { ok: false, status: 404, error: "Event tidak ditemukan." };
   if (slugs.length === 0 || slugs.length > MAX_DELETE_PHOTOS || !slugs.every((slug) => PHOTO_SLUG_PATTERN.test(slug))) {
     return { ok: false, status: 400, error: `Pilih 1–${MAX_DELETE_PHOTOS} foto yang valid.` };
@@ -222,6 +229,13 @@ export async function deleteEventPhotos(eventId: string, slugs: string[]): Promi
 
   try {
     const supabase = createSupabaseAdminClient();
+    const { data: event, error: eventError } = await withScope(
+      supabase.from("events").select("id").eq("id", eventId),
+      scope,
+    ).maybeSingle();
+    if (eventError) throw new Error(eventError.message);
+    if (!event) return { ok: false, status: 404, error: "Event tidak ditemukan." };
+
     const { data: rows, error } = await supabase
       .from("photos")
       .delete()

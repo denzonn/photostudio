@@ -8,29 +8,34 @@ Endpoint yang mengubah data (`POST`) mewajibkan header `Origin` sama dengan `Hos
 | `GET /api/health` | – | Cek DB, event aktif, bucket (di-cache 30 dtk) |
 | `GET /api/kiosk/session` | – | Apakah sesi kiosk valid |
 | `POST /api/kiosk/session` | same-origin | Login PIN, set cookie sesi |
-| `POST /api/photos` | same-origin + sesi kiosk* | Upload kolase |
+| `POST /api/photos` | same-origin + sesi kiosk | Upload kolase; event harus milik pemilik PIN kiosk (selain itu 409) |
 | `GET /p/[slug]` | – | Link QR permanen → 302 ke signed URL (10 mnt) |
 | `GET /api/photos/[slug]/share` | – | Signed URL sebagai JSON (hanya dipakai di localhost) |
 | `GET /api/photos/[slug]/download` | – | 302 ke signed URL yang memaksa unduhan (5 mnt) |
 | `POST /api/photos/archive` | localhost saja | Simpan salinan HQ ke `archive_photo/` |
 | `GET /api/cron/cleanup` | `Bearer CRON_SECRET` | Hapus foto kedaluwarsa + objek yatim |
-| `GET /api/admin/session` | – | Apakah sesi admin (`/master`) valid |
-| `POST /api/admin/session` | same-origin | Login PIN admin (`ADMIN_PIN_HASH`), set cookie `admin_session` (2 jam) |
-| `GET /api/admin/pins` | sesi admin | Status PIN (aktif/terisi), tanpa hash |
-| `PUT /api/admin/pins` | same-origin + sesi admin | `{ kioskAuthEnabled?, kioskPin?, adminPin?, currentAdminPin? }`, PIN 4–12 angka. Ganti PIN = semua sesi lama dengan PIN itu keluar |
-| `GET /api/events` | – (admin: + kode galeri & jumlah foto) | Daftar event |
+| `GET /api/admin/session` | – | `{ authenticated, role: "super" \| "admin", name }` |
+| `POST /api/admin/session` | same-origin | Login PIN: admin utama (`ADMIN_PIN_HASH`/settings) atau admin photobooth; cookie `admin_session` (2 jam) |
+| `DELETE /api/admin/session` | same-origin | Keluar |
+| `GET /api/admin/pins` | sesi admin | Status PIN milik admin yang login, tanpa hash |
+| `PUT /api/admin/pins` | same-origin + sesi admin | `{ kioskPin?, adminPin?, currentAdminPin? }`, PIN baru 6–12 angka dan belum dipakai orang lain (409). `adminPin` hanya admin utama. Ganti PIN = sesi lama dengan PIN itu keluar |
+| `GET /api/admins` | sesi admin utama | Daftar admin photobooth (nama, aktif, PIN kiosk sudah ada, jumlah event) |
+| `POST /api/admins` | same-origin + admin utama | `{ name, pin }` buat akun |
+| `PATCH /api/admins/[id]` | same-origin + admin utama | `{ name?, pin?, isActive? }`; PIN baru / nonaktif = akun itu langsung keluar |
+| `GET /api/events` | sesi admin atau kiosk | Admin: eventnya sendiri (admin utama: semua) + kode galeri, jumlah foto, `ownerName`. Kiosk: event milik pemilik PIN kiosk |
 | `POST /api/events` | same-origin + sesi admin | Buat event `{ name, templateId, retentionDays }` |
 | `PATCH /api/events/[id]` | same-origin + sesi admin | Ubah `name`, `templateId`, `isActive`, `retentionDays` |
 | `GET /api/events/[id]/photos?before=` | sesi admin | Foto event (sama seperti galeri), untuk dikelola di `/master` |
 | `DELETE /api/events/[id]/photos` | same-origin + sesi admin | `{ slugs: string[] }` (1–100): hapus permanen baris + file foto & thumbnail |
 | `GET /api/gallery/[code]?before=` | – (kode = rahasia) | Satu halaman (48) foto event, terbaru dulu, thumbnail signed URL 1 jam |
 | `GET /g/[code]` | – | Halaman galeri untuk tamu (noindex) |
-| `GET /api/templates` | – | Daftar template: bawaan dulu, lalu hasil upload |
+| `GET /api/templates` | – | Bawaan dulu, lalu hasil upload. Dengan sesi admin: hanya yang boleh dipakai admin itu. `?for=kiosk`: semua |
 | `POST /api/templates` | same-origin + sesi admin | Upload template baru (multipart) |
 | `PATCH /api/templates/[id]` | same-origin + sesi admin | Ubah nama/slot |
 | `DELETE /api/templates/[id]` | same-origin + sesi admin | Hapus template + file frame |
 
-\* Sesi kiosk hanya diperiksa jika `KIOSK_AUTH_ENABLED=true`.
+Event dan template milik admin lain dijawab 404. Event baru hanya boleh memakai template bawaan atau
+template milik admin itu sendiri (400).
 
 ## `GET /api/health`
 

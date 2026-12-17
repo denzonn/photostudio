@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import { ownerForNewRow, withScope, type DataScope } from "@/lib/auth/scope";
 import { isTemplateInUse } from "@/lib/events/store";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
@@ -42,13 +43,14 @@ function toTemplate(supabase: ReturnType<typeof createSupabaseAdminClient>, row:
   };
 }
 
-/** Built-in template first, then uploaded ones (oldest first). Falls back to built-in only on DB errors. */
-export async function listTemplates(): Promise<PhotoTemplate[]> {
+/**
+ * Built-in template first, then the uploaded ones `scope` may use (oldest first).
+ * Falls back to built-in only on DB errors.
+ */
+export async function listTemplates(scope: DataScope): Promise<PhotoTemplate[]> {
   try {
     const supabase = createSupabaseAdminClient();
-    const { data, error } = await supabase
-      .from("templates")
-      .select(COLUMNS)
+    const { data, error } = await withScope(supabase.from("templates").select(COLUMNS), scope)
       .order("created_at", { ascending: true });
     if (error) throw new Error(error.message);
     return [BUILTIN_TEMPLATE, ...(data as TemplateRow[]).map((row) => toTemplate(supabase, row))];
@@ -58,12 +60,23 @@ export async function listTemplates(): Promise<PhotoTemplate[]> {
   }
 }
 
+/** True for the built-in template and for uploaded templates inside `scope`. */
+export async function isTemplateVisible(id: string, scope: DataScope): Promise<boolean> {
+  if (id === BUILTIN_TEMPLATE.id) return true;
+  if (!UUID_PATTERN.test(id)) return false;
+  const supabase = createSupabaseAdminClient();
+  const { data, error } = await withScope(supabase.from("templates").select("id").eq("id", id), scope).maybeSingle();
+  if (error) throw new Error(error.message);
+  return Boolean(data);
+}
+
 /** Uploads the frame then inserts the row; removes the file again if the insert fails. */
 export async function createTemplate(
   name: string,
   slots: TemplateSlot[],
   png: Buffer,
   size: { width: number; height: number },
+  scope: DataScope,
 ): Promise<TemplateResult> {
   try {
     const supabase = createSupabaseAdminClient();
@@ -79,7 +92,14 @@ export async function createTemplate(
 
     const { data, error: insertError } = await supabase
       .from("templates")
-      .insert({ name, frame_path: framePath, width: size.width, height: size.height, slots })
+      .insert({
+        name,
+        frame_path: framePath,
+        width: size.width,
+        height: size.height,
+        slots,
+        owner_id: ownerForNewRow(scope),
+      })
       .select(COLUMNS)
       .single();
 
@@ -100,16 +120,14 @@ export async function createTemplate(
 export async function updateTemplate(
   id: string,
   changes: { name?: string; slots?: TemplateSlot[] },
+  scope: DataScope,
 ): Promise<TemplateResult> {
   if (id === BUILTIN_TEMPLATE.id) return BUILTIN_LOCKED;
   if (!UUID_PATTERN.test(id)) return NOT_FOUND;
 
   try {
     const supabase = createSupabaseAdminClient();
-    const { data, error } = await supabase
-      .from("templates")
-      .update(changes)
-      .eq("id", id)
+    const { data, error } = await withScope(supabase.from("templates").update(changes).eq("id", id), scope)
       .select(COLUMNS)
       .maybeSingle();
     if (error) {
@@ -125,11 +143,13 @@ export async function updateTemplate(
 }
 
 /** Deletes the row first (kiosks stop seeing it), then the frame file (best effort). Refused while an event uses it. */
-export async function deleteTemplate(id: string): Promise<TemplateResult> {
+export async function deleteTemplate(id: string, scope: DataScope): Promise<TemplateResult> {
   if (id === BUILTIN_TEMPLATE.id) return BUILTIN_LOCKED;
   if (!UUID_PATTERN.test(id)) return NOT_FOUND;
 
   try {
+    // Ownership first, so another admin's template answers 404 rather than "in use".
+    if (!(await isTemplateVisible(id, scope))) return NOT_FOUND;
     if (await isTemplateInUse(id)) {
       return { ok: false, status: 409, error: "Template masih dipakai event. Ganti template event itu dulu." };
     }

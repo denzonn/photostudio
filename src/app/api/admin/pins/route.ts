@@ -1,35 +1,57 @@
 import { NextResponse } from "next/server";
-import { getPinConfig, hashPin, PIN_PATTERN, savePinSettings } from "@/lib/auth/pin-settings";
-import { ADMIN_SESSION, isAdminRequest, requireAdmin, setSessionCookie, verifyPin } from "@/lib/auth/session";
+import { getActiveAccount, NEW_PIN_PATTERN, updateAccount } from "@/lib/auth/admins";
+import { getPinConfig, hashPin, savePinSettings } from "@/lib/auth/pin-settings";
+import {
+  ADMIN_SESSION,
+  getAdminSession,
+  isPinInUse,
+  isThrottled,
+  PIN_TAKEN_MESSAGE,
+  recordPinFailure,
+  requireAdmin,
+  setSessionCookie,
+  THROTTLED_MESSAGE,
+  verifyPin,
+  type AdminSession,
+} from "@/lib/auth/session";
 import { jsonError } from "@/lib/http/responses";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/**
- * GET /api/admin/pins (admin): current PIN status, never the PINs or hashes themselves.
- * No same-origin check here: browsers omit `Origin` on same-origin GETs (the cookie is SameSite=strict).
- */
-export async function GET(request: Request) {
-  if (!(await isAdminRequest(request))) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
-  const config = await getPinConfig();
-  return NextResponse.json(
-    {
-      kioskAuthEnabled: config.kioskAuthEnabled,
-      kioskPinSet: Boolean(config.kioskPinHash),
-      adminPinSource: config.adminPinSource,
-    },
-    { headers: NO_STORE },
-  );
+async function status(session: AdminSession) {
+  if (session.isSuper) {
+    const config = await getPinConfig();
+    return { role: "super", kioskPinSet: Boolean(config.kioskPinHash), adminPinSource: config.adminPinSource };
+  }
+  const account = await getActiveAccount(session.ownerId!);
+  return { role: "admin", kioskPinSet: Boolean(account?.kiosk_pin_lookup) };
 }
 
 /**
- * PUT /api/admin/pins (admin): JSON `{ kioskAuthEnabled?, kioskPin?, adminPin?, currentAdminPin? }`.
- * PINs are 4–12 digits. Changing the admin PIN needs the current one; the caller gets a new cookie.
- * Changing the kiosk PIN logs out every kiosk (their sessions are bound to the old PIN).
+ * GET /api/admin/pins (admin): PIN status of the logged-in admin, never PINs or hashes.
+ * No same-origin check: browsers omit `Origin` on same-origin GETs (the cookie is SameSite=strict).
+ */
+export async function GET(request: Request) {
+  const session = await getAdminSession(request);
+  if (!session) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
+  try {
+    return NextResponse.json(await status(session), { headers: NO_STORE });
+  } catch {
+    return jsonError("Status PIN tidak dapat dimuat.", 503, NO_STORE);
+  }
+}
+
+/**
+ * PUT /api/admin/pins (admin): JSON `{ kioskPin?, adminPin?, currentAdminPin? }`, own PINs only.
+ * `adminPin` is for the main admin (photobooth admins get theirs from the main admin).
+ * New PINs are 6–12 digits and must not be anyone else's PIN; a "taken" answer counts as a failed
+ * attempt. Changing a kiosk PIN logs out that owner's kiosks.
  */
 export async function PUT(request: Request) {
-  const denied = await requireAdmin(request);
-  if (denied) return denied;
+  const auth = await requireAdmin(request);
+  if (auth.denied) return auth.denied;
+  const { session } = auth;
+  if (isThrottled(request, "admin")) return jsonError(THROTTLED_MESSAGE, 429);
 
   let body: Record<string, unknown>;
   try {
@@ -40,53 +62,57 @@ export async function PUT(request: Request) {
     return jsonError("Permintaan tidak valid.", 400);
   }
 
-  const config = await getPinConfig();
-  const changes: { kiosk_auth_enabled?: string; kiosk_pin_hash?: string; admin_pin_hash?: string } = {};
-
-  if ("kioskPin" in body && body.kioskPin !== "") {
-    if (typeof body.kioskPin !== "string" || !PIN_PATTERN.test(body.kioskPin)) {
-      return jsonError("PIN kiosk harus 4–12 angka.", 400);
-    }
-    changes.kiosk_pin_hash = hashPin(body.kioskPin);
+  const kioskPin = body.kioskPin === "" ? undefined : body.kioskPin;
+  const adminPin = body.adminPin === "" ? undefined : body.adminPin;
+  if (kioskPin === undefined && adminPin === undefined) return jsonError("Tidak ada perubahan.", 400);
+  if (kioskPin !== undefined && (typeof kioskPin !== "string" || !NEW_PIN_PATTERN.test(kioskPin))) {
+    return jsonError("PIN kiosk harus 6–12 angka.", 400);
   }
-
-  if ("kioskAuthEnabled" in body) {
-    if (typeof body.kioskAuthEnabled !== "boolean") return jsonError("Status PIN kiosk tidak valid.", 400);
-    if (body.kioskAuthEnabled && !changes.kiosk_pin_hash && !config.kioskPinHash) {
-      return jsonError("Isi PIN kiosk dulu sebelum mengaktifkannya.", 400);
+  if (adminPin !== undefined) {
+    if (!session.isSuper) return jsonError("PIN login diatur oleh admin utama.", 403);
+    if (typeof adminPin !== "string" || !NEW_PIN_PATTERN.test(adminPin)) {
+      return jsonError("PIN admin harus 6–12 angka.", 400);
     }
-    changes.kiosk_auth_enabled = String(body.kioskAuthEnabled);
   }
-
-  if ("adminPin" in body && body.adminPin !== "") {
-    if (typeof body.adminPin !== "string" || !PIN_PATTERN.test(body.adminPin)) {
-      return jsonError("PIN admin harus 4–12 angka.", 400);
-    }
-    if (typeof body.currentAdminPin !== "string" || !verifyPin(body.currentAdminPin, config.adminPinHash)) {
-      return jsonError("PIN admin lama salah.", 400);
-    }
-    changes.admin_pin_hash = hashPin(body.adminPin);
-  }
-
-  if (Object.keys(changes).length === 0) return jsonError("Tidak ada perubahan.", 400);
 
   try {
-    await savePinSettings(changes);
+    const config = await getPinConfig();
+    if (adminPin !== undefined) {
+      if (typeof body.currentAdminPin !== "string" || !verifyPin(body.currentAdminPin, config.adminPinHash)) {
+        recordPinFailure(request, "admin");
+        return jsonError("PIN admin lama salah.", 400);
+      }
+    }
+    const exceptId = session.ownerId; // null = main admin
+    if (
+      (kioskPin !== undefined && (await isPinInUse(kioskPin as string, "kiosk", exceptId))) ||
+      (adminPin !== undefined && (await isPinInUse(adminPin as string, "admin", exceptId)))
+    ) {
+      recordPinFailure(request, "admin");
+      return jsonError(PIN_TAKEN_MESSAGE, 409);
+    }
+
+    let newAdminHash: string | null = null;
+    if (session.isSuper) {
+      const changes: { kiosk_pin_hash?: string; admin_pin_hash?: string } = {};
+      if (kioskPin !== undefined) changes.kiosk_pin_hash = hashPin(kioskPin as string);
+      if (adminPin !== undefined) newAdminHash = changes.admin_pin_hash = hashPin(adminPin as string);
+      await savePinSettings(changes);
+    } else {
+      const result = await updateAccount(session.ownerId!, { kioskPin: kioskPin as string });
+      if (!result.ok && result.reason === "duplicate") {
+        recordPinFailure(request, "admin");
+        return jsonError(PIN_TAKEN_MESSAGE, 409);
+      }
+      if (!result.ok) return jsonError("Akun tidak ditemukan.", 404);
+    }
+
+    const response = NextResponse.json(await status(session), { headers: NO_STORE });
+    // The session is bound to the admin PIN: keep this browser logged in after changing it.
+    if (newAdminHash) setSessionCookie(response, ADMIN_SESSION, null, newAdminHash);
+    return response;
   } catch (error) {
-    console.error("PIN settings save failed:", error instanceof Error ? error.message : "Unknown error");
+    console.error("PIN save failed:", error instanceof Error ? error.message : "Unknown error");
     return jsonError("PIN belum dapat disimpan.", 502);
   }
-
-  const updated = await getPinConfig();
-  const response = NextResponse.json(
-    {
-      kioskAuthEnabled: updated.kioskAuthEnabled,
-      kioskPinSet: Boolean(updated.kioskPinHash),
-      adminPinSource: updated.adminPinSource,
-    },
-    { headers: NO_STORE },
-  );
-  // The admin's session is bound to the admin PIN: keep this browser logged in after changing it.
-  if (changes.admin_pin_hash) setSessionCookie(response, ADMIN_SESSION, changes.admin_pin_hash);
-  return response;
 }

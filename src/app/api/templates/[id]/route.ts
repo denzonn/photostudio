@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/auth/session";
+import { adminScope, requireAdmin } from "@/lib/auth/session";
 import { jsonError } from "@/lib/http/responses";
 import { parseName, parseSlots, type TemplateSlot } from "@/lib/templates/model";
 import { deleteTemplate, updateTemplate } from "@/lib/templates/store";
@@ -8,8 +8,8 @@ type Context = { params: Promise<{ id: string }> };
 
 /** PATCH /api/templates/[id] (admin): JSON `{ name?, slots? }`. */
 export async function PATCH(request: Request, context: Context) {
-  const denied = await requireAdmin(request);
-  if (denied) return denied;
+  const auth = await requireAdmin(request);
+  if (auth.denied) return auth.denied;
 
   let body: Record<string, unknown>;
   try {
@@ -33,17 +33,17 @@ export async function PATCH(request: Request, context: Context) {
   }
   if (!changes.name && !changes.slots) return jsonError("Tidak ada perubahan.", 400);
 
-  const result = await updateTemplate((await context.params).id, changes);
+  const result = await updateTemplate((await context.params).id, changes, adminScope(auth.session));
   if (!result.ok) return jsonError(result.error, result.status);
   return NextResponse.json({ template: result.template });
 }
 
 /** DELETE /api/templates/[id] (admin). */
 export async function DELETE(request: Request, context: Context) {
-  const denied = await requireAdmin(request);
-  if (denied) return denied;
+  const auth = await requireAdmin(request);
+  if (auth.denied) return auth.denied;
 
-  const result = await deleteTemplate((await context.params).id);
+  const result = await deleteTemplate((await context.params).id, adminScope(auth.session));
   if (!result.ok) return jsonError(result.error, result.status);
   return new NextResponse(null, { status: 204 });
 }

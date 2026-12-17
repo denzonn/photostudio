@@ -5,14 +5,13 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 /** Effective PIN configuration: values saved from /master override the .env defaults. */
 export interface PinConfig {
-  kioskAuthEnabled: boolean;
   kioskPinHash: string | null;
   adminPinHash: string | null;
   /** Where the admin PIN comes from, shown in /master. */
   adminPinSource: "master" | "env" | "none";
 }
 
-type SettingKey = "kiosk_pin_hash" | "kiosk_auth_enabled" | "admin_pin_hash";
+type SettingKey = "kiosk_pin_hash" | "admin_pin_hash";
 
 export const PIN_PATTERN = /^\d{4,12}$/;
 const CACHE_MS = 10_000;
@@ -22,7 +21,6 @@ let cached: { at: number; config: PinConfig } | null = null;
 function fromEnvAnd(saved: Partial<Record<SettingKey, string>>): PinConfig {
   const adminPinHash = saved.admin_pin_hash || process.env.ADMIN_PIN_HASH || null;
   return {
-    kioskAuthEnabled: (saved.kiosk_auth_enabled ?? process.env.KIOSK_AUTH_ENABLED) === "true",
     kioskPinHash: saved.kiosk_pin_hash || process.env.KIOSK_PIN_HASH || null,
     adminPinHash,
     adminPinSource: saved.admin_pin_hash ? "master" : adminPinHash ? "env" : "none",

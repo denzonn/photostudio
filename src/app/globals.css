@@ -1870,3 +1870,13 @@ h1 em {
   color: var(--muted);
   font-size: 10px;
 }
+
+.master-who {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 24px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}

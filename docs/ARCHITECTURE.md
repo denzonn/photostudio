@@ -66,7 +66,9 @@ File server-only memakai `import "server-only"` agar build gagal jika terbawa ke
 | `lib/photos/cleanup.ts` | Menghapus foto kedaluwarsa dan objek yatim dalam batch aman. |
 | `lib/photos/access.ts` | Satu-satunya tempat yang memutuskan apakah slug boleh dilihat/diunduh dan membuat signed URL. |
 | `lib/photos/quota.ts` | Rate limit (20 upload/menit) dan batas `max_photos`, dihitung di Postgres. |
-| `lib/auth/session.ts` | Hash PIN (scrypt), token sesi HMAC per scope (`kiosk` / `admin`), login PIN + throttle, saklar `KIOSK_AUTH_ENABLED`. |
+| `lib/auth/session.ts` | Hash PIN (scrypt), token sesi HMAC per scope (`kiosk` / `admin`) dan pemilik (`super` / id admin), login PIN + throttle. |
+| `lib/auth/admins.ts` | Akun admin photobooth: PIN disimpan sebagai hash deterministik + unique index, jadi PIN saja menentukan pemiliknya. |
+| `lib/auth/scope.ts` | Filter `owner_id` (`DataScope`) untuk event, template dan upload. |
 | `lib/auth/cron.ts` | Validasi timing-safe untuk header `Authorization: Bearer $CRON_SECRET`. |
 | `lib/supabase/admin.ts` | Membuat klien service-role + guard salah target (local vs hosted). |
 | `lib/supabase/health.ts` | Cek DB, event aktif, dan bucket `photos` dengan cache in-memory 30 detik. |
@@ -104,14 +106,15 @@ sequenceDiagram
 
 | Ancaman | Mitigasi |
 | --- | --- |
-| Upload massal oleh pihak luar | Cek `Origin`, sesi kiosk (PIN, opsional), rate limit 20/menit, `max_photos`, validasi MIME + magic bytes + ukuran |
+| Upload massal oleh pihak luar | Cek `Origin`, sesi kiosk (PIN), rate limit 20/menit, `max_photos`, validasi MIME + magic bytes + ukuran |
 | Brute force PIN | Throttle 5 gagal/10 menit per IP (per instance) + scrypt |
 | Menebak URL foto | Slug acak 22 karakter, bucket private, signed URL singkat |
 | Kebocoran kunci | Service-role hanya di server (`server-only`); `.env*` di-ignore git |
 | Endpoint cron dipanggil publik | Wajib `Authorization: Bearer $CRON_SECRET` |
 
-PIN kiosk **opsional** (`KIOSK_AUTH_ENABLED=true` untuk mengaktifkan). Saat nonaktif, perlindungan upload
-hanya rate limit dan `max_photos`.
+PIN kiosk **selalu wajib**. Admin utama dan tiap admin photobooth punya PIN admin dan PIN kiosk sendiri;
+PIN menentukan pemilik sesi, dan semua data dibatasi `owner_id` (null = admin utama). Event/template lama
+tetap milik admin utama.
 
 ## Batasan free tier yang memengaruhi desain
 

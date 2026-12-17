@@ -133,7 +133,7 @@ export default function EventMaster() {
           <option value="">+ Event baru</option>
           {events.map((event) => (
             <option key={event.id} value={event.id}>
-              {event.name}{event.isActive ? "" : " (ditutup)"} · {event.photoCount} foto
+              {event.name}{event.isActive ? "" : " (ditutup)"} · {event.photoCount} foto{event.ownerName ? ` · ${event.ownerName}` : ""}
             </option>
           ))}
         </select>

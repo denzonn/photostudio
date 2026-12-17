@@ -40,6 +40,8 @@ Respons sehat: `{"status":"ok","database":"connected","event":"active","storage"
 ```
 /  ->  /setup (pilih event & kunci kamera)  ->  /capture (1 foto per slot -> kolase -> upload -> QR)
 /master (PIN admin)  ->  buat event (nama + template) + link/QR galeri, upload frame PNG + atur posisi foto
+                        admin utama juga membuat akun admin photobooth (nama + PIN); tiap admin
+                        hanya melihat event/template miliknya dan mengatur PIN kiosknya sendiri
 /g/<kode>  ->  galeri tamu: semua foto event, lihat & unduh
 ```
 
@@ -62,7 +64,7 @@ src/
   lib/                    Logika bersama, tanpa UI
     photos/               Aturan domain foto (akses, kuota, slug, konstanta)
     supabase/             Klien Supabase (service-role, server only)
-    auth/                 PIN & sesi kiosk
+    auth/                 PIN, sesi kiosk/admin, akun admin photobooth
     http/ config/ client/ Helper kecil
 supabase/migrations/      Skema database + bucket
 scripts/                  Utilitas CLI & smoke test

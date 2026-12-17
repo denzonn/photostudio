@@ -5,7 +5,7 @@ import type { KioskEvent } from "./model";
 
 /** Browser-side: all events plus all templates, so callers can resolve each event's template. */
 export async function fetchEventsWithTemplates(): Promise<{ events: KioskEvent[]; templates: PhotoTemplate[] }> {
-  const [response, templates] = await Promise.all([fetch("/api/events", { cache: "no-store" }), fetchTemplates()]);
+  const [response, templates] = await Promise.all([fetch("/api/events", { cache: "no-store" }), fetchTemplates(true)]);
   if (!response.ok) throw new Error("Daftar event tidak dapat dimuat.");
   const body: { events?: KioskEvent[] } = await response.json();
   return { events: body.events ?? [], templates };

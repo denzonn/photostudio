@@ -1,5 +1,5 @@
 import { NextResponse, connection } from "next/server";
-import { requireAdmin } from "@/lib/auth/session";
+import { adminScope, getAdminSession, requireAdmin } from "@/lib/auth/session";
 import { jsonError } from "@/lib/http/responses";
 import {
   MAX_FRAME_BYTES,
@@ -13,19 +13,25 @@ import { createTemplate, listTemplates } from "@/lib/templates/store";
 
 export const maxDuration = 30;
 
-/** GET /api/templates: built-in + uploaded templates. Public: it only exposes frame artwork. */
-export async function GET() {
+/**
+ * GET /api/templates: built-in + uploaded templates. In /master an admin sees only the templates
+ * they may use; kiosks (`?for=kiosk`) and anyone else get all of them (frames are public artwork,
+ * and a kiosk must be able to draw whatever template its event uses).
+ */
+export async function GET(request: Request) {
   await connection();
+  const forKiosk = new URL(request.url).searchParams.get("for") === "kiosk";
+  const session = forKiosk ? null : await getAdminSession(request);
   return NextResponse.json(
-    { templates: await listTemplates() },
+    { templates: await listTemplates(session ? adminScope(session) : { all: true }) },
     { headers: { "Cache-Control": "no-store" } },
   );
 }
 
 /** POST /api/templates (admin): multipart `name`, `slots` (JSON), `frame` (PNG). */
 export async function POST(request: Request) {
-  const denied = await requireAdmin(request);
-  if (denied) return denied;
+  const auth = await requireAdmin(request);
+  if (auth.denied) return auth.denied;
 
   const declaredLength = Number(request.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_FRAME_BYTES + 65_536) {
@@ -64,7 +70,7 @@ export async function POST(request: Request) {
     return jsonError(`Ukuran frame harus ${MIN_FRAME_SIDE}–${MAX_FRAME_SIDE} px per sisi.`, 400);
   }
 
-  const result = await createTemplate(name, slots, bytes, { width: size.width, height: size.height });
+  const result = await createTemplate(name, slots, bytes, { width: size.width, height: size.height }, adminScope(auth.session));
   if (!result.ok) return jsonError(result.error, result.status);
   return NextResponse.json({ template: result.template }, { status: 201 });
 }
