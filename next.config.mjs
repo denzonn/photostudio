@@ -7,6 +7,9 @@ const nextConfig = {
   partialPrefetching: true,
   reactCompiler: true,
   devIndicators: false,
+  // `npm run dev` from other devices on the LAN (phone, tablet): open http://192.168.x.x:3000.
+  // Dev only; production ignores this.
+  allowedDevOrigins: ["192.168.*.*", "10.*.*.*"],
 };
 
 export default nextConfig;
