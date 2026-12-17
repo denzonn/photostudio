@@ -33,7 +33,7 @@ try {
   const origin = { Origin: base };
   const json = { ...origin, "Content-Type": "application/json" };
 
-  for (const path of ["/", "/setup", "/capture", "/display", "/master", "/g/000000000000000000000000"]) {
+  for (const path of ["/", "/setup", "/capture", "/display", "/master", "/master/template", "/master/pin", "/master/admin", "/g/000000000000000000000000"]) {
     check(`GET ${path} = 200`, (await call("GET", path)).status === 200);
   }
 

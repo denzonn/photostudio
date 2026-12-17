@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 
 interface PinStatus {
+  role: "super" | "admin";
   kioskPinSet: boolean;
   adminPinSource?: "master" | "env" | "none";
 }
@@ -18,7 +19,7 @@ async function errorFrom(response: Response) {
  * /master section: the logged-in admin's own kiosk PIN (it decides which events a kiosk shows), and
  * for the main admin also their admin PIN.
  */
-export default function PinMaster({ role }: { role: "super" | "admin" }) {
+export default function PinMaster() {
   const [status, setStatus] = useState<PinStatus | null>(null);
   const [kioskPin, setKioskPin] = useState("");
   const [currentAdminPin, setCurrentAdminPin] = useState("");
@@ -135,7 +136,7 @@ export default function PinMaster({ role }: { role: "super" | "admin" }) {
         </div>
       </form>
 
-      {role === "super" ? (
+      {status?.role === "super" ? (
         <form className="camera-controls" onSubmit={saveAdmin}>
           <p className="section-kicker">PIN ADMIN</p>
           <p className="camera-help master-note">

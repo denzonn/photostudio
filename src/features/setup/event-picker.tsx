@@ -13,9 +13,11 @@ export default function EventPicker() {
   const [selectedId, setSelectedId] = useState("");
   const [message, setMessage] = useState("Memuat event…");
 
+  // Loads on open and again whenever this window comes back into focus, so an event just created
+  // in /master (e.g. in another tab) shows up without a manual refresh.
   useEffect(() => {
     let cancelled = false;
-    fetchEventsWithTemplates()
+    const load = () => fetchEventsWithTemplates()
       .then((result) => {
         if (cancelled) return;
         const active = result.events.filter((event) => event.isActive);
@@ -34,8 +36,14 @@ export default function EventPicker() {
       .catch(() => {
         if (!cancelled) setMessage("Daftar event tidak dapat dimuat. Periksa koneksi internet.");
       });
+    const onVisible = () => document.visibilityState === "visible" && void load();
+    void load();
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 

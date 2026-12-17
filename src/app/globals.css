@@ -2028,3 +2028,29 @@ h1 em {
     animation: none;
   }
 }
+
+.master-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0 28px;
+  border-bottom: 1px solid var(--line);
+}
+
+.master-tab {
+  margin-bottom: -1px;
+  padding: 10px 16px;
+  border-bottom: 3px solid transparent;
+  color: var(--muted);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.master-tab:hover {
+  color: var(--ink);
+}
+
+.master-tab.is-active {
+  border-bottom-color: var(--red);
+  color: var(--ink);
+}
