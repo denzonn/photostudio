@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
-import { isAdminRequest } from "@/lib/auth/session";
+import { requireAdmin } from "@/lib/auth/session";
 import { parseEventName, parseRetentionDays, parseTemplateId } from "@/lib/events/model";
 import { updateEvent } from "@/lib/events/store";
 import { jsonError } from "@/lib/http/responses";
-import { isSameOrigin } from "@/lib/http/same-origin";
 
 /** PATCH /api/events/[id] (admin): JSON `{ name?, templateId?, isActive?, retentionDays? }`. */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
-  if (!process.env.ADMIN_PIN_HASH) return jsonError("Master belum dikonfigurasi.", 503);
-  if (!isAdminRequest(request)) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
+  const denied = await requireAdmin(request);
+  if (denied) return denied;
 
   let body: Record<string, unknown>;
   try {

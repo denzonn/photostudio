@@ -4,7 +4,7 @@ import { ADMIN_SESSION, handlePinLogin, isAdminRequest } from "@/lib/auth/sessio
 /** GET: is this browser logged in to /master? POST { pin }: log in (sets `admin_session`). */
 export async function GET(request: Request) {
   return NextResponse.json(
-    { authenticated: isAdminRequest(request) },
+    { authenticated: await isAdminRequest(request) },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

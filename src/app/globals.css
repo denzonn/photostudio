@@ -1803,3 +1803,7 @@ h1 em {
   padding: 0 14px;
   text-decoration: none;
 }
+
+.capture-review-next {
+  padding: 0 18px;
+}

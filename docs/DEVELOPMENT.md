@@ -40,6 +40,9 @@ npm.cmd run build
 node scripts/smoke-test.mjs
 ```
 
+> Catatan: smoke test memakai PIN uji dari env (`4242` kiosk, `8686` admin). Jika PIN sudah diatur di `/master`,
+> nilai di tabel `settings` yang berlaku dan cek login di smoke test akan gagal; itu bukan bug.
+
 `smoke-test.mjs` menjalankan `next start` di port 3111 dengan PIN uji `4242` dan memeriksa: halaman, login/PIN,
 cookie palsu/kedaluwarsa, penolakan upload (tanpa sesi, JPEG palsu, > 1 MiB), cron tanpa secret, throttle login,
 dan `/api/health` ke Supabase asli. Skrip ini **tidak menulis foto** dan **tidak menjalankan cleanup**.

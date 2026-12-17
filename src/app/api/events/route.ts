@@ -1,9 +1,8 @@
 import { NextResponse, connection } from "next/server";
-import { isAdminRequest } from "@/lib/auth/session";
+import { isAdminRequest, requireAdmin } from "@/lib/auth/session";
 import { parseEventName, parseRetentionDays, parseTemplateId } from "@/lib/events/model";
 import { createEvent, listAdminEvents, listKioskEvents } from "@/lib/events/store";
 import { jsonError } from "@/lib/http/responses";
-import { isSameOrigin } from "@/lib/http/same-origin";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -11,7 +10,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 export async function GET(request: Request) {
   await connection();
   try {
-    const events = isAdminRequest(request) ? await listAdminEvents() : await listKioskEvents();
+    const events = (await isAdminRequest(request)) ? await listAdminEvents() : await listKioskEvents();
     return NextResponse.json({ events }, { headers: NO_STORE });
   } catch (error) {
     console.error("Event list failed:", error instanceof Error ? error.message : "Unknown error");
@@ -21,9 +20,8 @@ export async function GET(request: Request) {
 
 /** POST /api/events (admin): JSON `{ name, templateId, retentionDays }`. */
 export async function POST(request: Request) {
-  if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
-  if (!process.env.ADMIN_PIN_HASH) return jsonError("Master belum dikonfigurasi.", 503);
-  if (!isAdminRequest(request)) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
+  const denied = await requireAdmin(request);
+  if (denied) return denied;
 
   let body: Record<string, unknown>;
   try {

@@ -16,6 +16,8 @@ Endpoint yang mengubah data (`POST`) mewajibkan header `Origin` sama dengan `Hos
 | `GET /api/cron/cleanup` | `Bearer CRON_SECRET` | Hapus foto kedaluwarsa + objek yatim |
 | `GET /api/admin/session` | – | Apakah sesi admin (`/master`) valid |
 | `POST /api/admin/session` | same-origin | Login PIN admin (`ADMIN_PIN_HASH`), set cookie `admin_session` (2 jam) |
+| `GET /api/admin/pins` | sesi admin | Status PIN (aktif/terisi), tanpa hash |
+| `PUT /api/admin/pins` | same-origin + sesi admin | `{ kioskAuthEnabled?, kioskPin?, adminPin?, currentAdminPin? }`, PIN 4–12 angka. Ganti PIN = semua sesi lama dengan PIN itu keluar |
 | `GET /api/events` | – (admin: + kode galeri & jumlah foto) | Daftar event |
 | `POST /api/events` | same-origin + sesi admin | Buat event `{ name, templateId, retentionDays }` |
 | `PATCH /api/events/[id]` | same-origin + sesi admin | Ubah `name`, `templateId`, `isActive`, `retentionDays` |

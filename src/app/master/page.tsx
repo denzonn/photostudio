@@ -1,6 +1,7 @@
 import Link from "next/link";
 import KioskGate from "@/features/kiosk/kiosk-gate";
 import EventMaster from "@/features/master/event-master";
+import PinMaster from "@/features/master/pin-master";
 import TemplateMaster from "@/features/master/template-master";
 
 export default function MasterPage() {
@@ -17,6 +18,7 @@ export default function MasterPage() {
       <KioskGate endpoint="/api/admin/session" label="PIN admin" submitText="Masuk master">
         <EventMaster />
         <TemplateMaster />
+        <PinMaster />
       </KioskGate>
     </main>
   );

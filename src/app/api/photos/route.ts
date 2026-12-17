@@ -17,7 +17,7 @@ export const maxDuration = 30;
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
 
-  if (!isKioskRequest(request)) {
+  if (!(await isKioskRequest(request))) {
     return jsonError("Sesi kiosk berakhir. Muat ulang halaman dan masukkan PIN.", 401);
   }
 

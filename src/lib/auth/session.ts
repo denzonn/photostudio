@@ -1,43 +1,31 @@
 import "server-only";
 
-import { createHmac, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, scryptSync, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { jsonError } from "@/lib/http/responses";
 import { isSameOrigin } from "@/lib/http/same-origin";
+import { getPinConfig, type PinConfig } from "./pin-settings";
 
 /**
  * PIN sessions for the kiosk (`/setup`, `/capture`) and the admin (`/master`).
- * Both use an HMAC-signed `<expiresAt>.<signature>` cookie; the scope is part of the signed
- * message, so a kiosk cookie is never valid as an admin cookie.
+ * Both use an HMAC-signed `<expiresAt>.<signature>` cookie. The signed message contains the scope
+ * (a kiosk cookie is never an admin cookie) and a fingerprint of the current PIN hash, so changing
+ * a PIN in /master logs out every device that used the old one.
  */
 export interface SessionKind {
   scope: "kiosk" | "admin";
   cookie: string;
-  pinHashEnv: "KIOSK_PIN_HASH" | "ADMIN_PIN_HASH";
   seconds: number;
 }
 
-export const KIOSK_SESSION: SessionKind = {
-  scope: "kiosk",
-  cookie: "kiosk_session",
-  pinHashEnv: "KIOSK_PIN_HASH",
-  seconds: 12 * 60 * 60,
-};
+export const KIOSK_SESSION: SessionKind = { scope: "kiosk", cookie: "kiosk_session", seconds: 12 * 60 * 60 };
+export const ADMIN_SESSION: SessionKind = { scope: "admin", cookie: "admin_session", seconds: 2 * 60 * 60 };
 
-export const ADMIN_SESSION: SessionKind = {
-  scope: "admin",
-  cookie: "admin_session",
-  pinHashEnv: "ADMIN_PIN_HASH",
-  seconds: 2 * 60 * 60,
-};
-
-/** Kiosk PIN gate is opt-in: set KIOSK_AUTH_ENABLED=true to require the kiosk PIN. Admin is always required. */
-export function isKioskAuthEnabled() {
-  return process.env.KIOSK_AUTH_ENABLED === "true";
-}
+const pinHashOf = (kind: SessionKind, config: PinConfig) =>
+  kind.scope === "admin" ? config.adminPinHash : config.kioskPinHash;
 
 /** Hash format: `<saltHex>:<scrypt(pin, salt, 32) hex>`; see scripts/hash-pin.mjs. */
-export function verifyPin(pin: string, stored: string | undefined) {
+export function verifyPin(pin: string, stored: string | null | undefined) {
   if (!stored || pin.length === 0 || pin.length > 64) return false;
   const [saltHex, keyHex] = stored.split(":");
   if (!saltHex || !keyHex) return false;
@@ -51,8 +39,9 @@ export function verifyPin(pin: string, stored: string | undefined) {
   }
 }
 
-function sign(scope: string, expiresAt: string, secret: string) {
-  return createHmac("sha256", secret).update(`${scope}.${expiresAt}`).digest("hex");
+function sign(scope: string, pinHash: string, expiresAt: string, secret: string) {
+  const fingerprint = createHash("sha256").update(pinHash).digest("hex").slice(0, 16);
+  return createHmac("sha256", secret).update(`${scope}.${fingerprint}.${expiresAt}`).digest("hex");
 }
 
 function sessionSecret() {
@@ -60,14 +49,14 @@ function sessionSecret() {
   return secret && secret.length >= 32 ? secret : null;
 }
 
-export function createSessionToken(kind: SessionKind, now = Date.now()) {
+export function createSessionToken(kind: SessionKind, pinHash: string, now = Date.now()) {
   const secret = sessionSecret();
   if (!secret) throw new Error("SESSION_SECRET is not configured.");
   const expiresAt = String(Math.floor(now / 1000) + kind.seconds);
-  return `${expiresAt}.${sign(kind.scope, expiresAt, secret)}`;
+  return `${expiresAt}.${sign(kind.scope, pinHash, expiresAt, secret)}`;
 }
 
-export function hasValidSession(request: Request, kind: SessionKind, now = Date.now()) {
+function hasValidSession(request: Request, kind: SessionKind, pinHash: string, now = Date.now()) {
   const secret = sessionSecret();
   if (!secret) return false;
 
@@ -85,17 +74,42 @@ export function hasValidSession(request: Request, kind: SessionKind, now = Date.
   }
   if (Number(expiresAt) * 1000 <= now) return false;
 
-  const expected = Buffer.from(sign(kind.scope, expiresAt, secret), "hex");
+  const expected = Buffer.from(sign(kind.scope, pinHash, expiresAt, secret), "hex");
   const actual = Buffer.from(signature, "hex");
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-export function isKioskRequest(request: Request, now = Date.now()) {
-  return !isKioskAuthEnabled() || hasValidSession(request, KIOSK_SESSION, now);
+/** True when the kiosk PIN is off, or the request carries a valid kiosk session. */
+export async function isKioskRequest(request: Request) {
+  const config = await getPinConfig();
+  if (!config.kioskAuthEnabled) return true;
+  return Boolean(config.kioskPinHash) && hasValidSession(request, KIOSK_SESSION, config.kioskPinHash!);
 }
 
-export function isAdminRequest(request: Request, now = Date.now()) {
-  return Boolean(process.env.ADMIN_PIN_HASH) && hasValidSession(request, ADMIN_SESSION, now);
+export async function isAdminRequest(request: Request) {
+  const { adminPinHash } = await getPinConfig();
+  return Boolean(adminPinHash) && hasValidSession(request, ADMIN_SESSION, adminPinHash!);
+}
+
+/** Guard for admin mutations: same-origin, admin PIN configured, valid admin session. Null = allowed. */
+export async function requireAdmin(request: Request) {
+  if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
+  const { adminPinHash } = await getPinConfig();
+  if (!adminPinHash) return jsonError("Master belum dikonfigurasi: ADMIN_PIN_HASH kosong.", 503);
+  if (!(await isAdminRequest(request))) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
+  return null;
+}
+
+const COOKIE_BASE = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "strict" as const,
+  path: "/",
+};
+
+/** Puts a fresh session cookie on `response`, e.g. after the admin changed their own PIN. */
+export function setSessionCookie(response: NextResponse, kind: SessionKind, pinHash: string) {
+  response.cookies.set(kind.cookie, createSessionToken(kind, pinHash), { ...COOKIE_BASE, maxAge: kind.seconds });
 }
 
 const MAX_FAILURES = 5;
@@ -114,6 +128,10 @@ function pruneExpiredFailures(now: number) {
 
 /** POST handler body shared by `/api/kiosk/session` and `/api/admin/session`. */
 export async function handlePinLogin(request: Request, kind: SessionKind) {
+  const config = await getPinConfig();
+  if (kind.scope === "kiosk" && !config.kioskAuthEnabled) {
+    return NextResponse.json({ authenticated: true }, { headers: NO_STORE });
+  }
   if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
 
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
@@ -136,9 +154,12 @@ export async function handlePinLogin(request: Request, kind: SessionKind) {
     return jsonError("Permintaan tidak valid.", 400);
   }
 
-  const pinHash = process.env[kind.pinHashEnv];
+  const pinHash = pinHashOf(kind, config);
   const area = kind.scope === "admin" ? "Master" : "Kiosk";
-  if (!pinHash) return jsonError(`${area} belum dikonfigurasi: ${kind.pinHashEnv} kosong.`, 503);
+  if (!pinHash) {
+    const where = kind.scope === "admin" ? "ADMIN_PIN_HASH kosong" : "PIN kiosk belum diatur di master";
+    return jsonError(`${area} belum dikonfigurasi: ${where}.`, 503);
+  }
   if (!sessionSecret()) {
     return jsonError(`${area} belum dikonfigurasi: SESSION_SECRET kosong atau kurang dari 32 karakter.`, 503);
   }
@@ -152,12 +173,6 @@ export async function handlePinLogin(request: Request, kind: SessionKind) {
 
   failures.delete(key);
   const response = NextResponse.json({ authenticated: true }, { headers: NO_STORE });
-  response.cookies.set(kind.cookie, createSessionToken(kind), {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-    path: "/",
-    maxAge: kind.seconds,
-  });
+  setSessionCookie(response, kind, pinHash);
   return response;
 }

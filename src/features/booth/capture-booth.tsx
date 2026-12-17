@@ -392,6 +392,17 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
     setStage("capture");
   }
 
+  /** "Sesi foto berikutnya" on the review screen; asks first if this collage is not online yet. */
+  function startNextSession() {
+    if (uploadStatus !== "ready") {
+      const reason = uploadStatus === "uploading" ? "masih diunggah" : "belum tersimpan online";
+      if (!window.confirm(`Foto ini ${reason}, jadi tamu belum bisa mengambilnya lewat QR. Tetap mulai sesi berikutnya?`)) {
+        return;
+      }
+    }
+    closeQrModal();
+  }
+
   /** Ends the session: forgets all photos and starts again from shot 1. */
   function closeQrModal() {
     if (countdownTimerRef.current !== null) {
@@ -576,6 +587,9 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
             <div className="capture-review-actions">
               <button className="button button-primary capture-review-qr" type="button" onClick={showQrModal}>
                 Bagikan lewat QR
+              </button>
+              <button className="button-secondary capture-review-next" type="button" onClick={startNextSession}>
+                Sesi foto berikutnya →
               </button>
               <button className="capture-review-edit" type="button" onClick={returnToCaptureStage}>
                 Ubah foto

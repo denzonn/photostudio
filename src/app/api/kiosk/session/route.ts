@@ -1,15 +1,14 @@
 import { NextResponse } from "next/server";
-import { KIOSK_SESSION, handlePinLogin, isKioskAuthEnabled, isKioskRequest } from "@/lib/auth/session";
-
-const NO_STORE = { "Cache-Control": "no-store" };
+import { KIOSK_SESSION, handlePinLogin, isKioskRequest } from "@/lib/auth/session";
 
 export async function GET(request: Request) {
-  return NextResponse.json({ authenticated: isKioskRequest(request) }, { headers: NO_STORE });
+  return NextResponse.json(
+    { authenticated: await isKioskRequest(request) },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }
 
+/** POST { pin }: kiosk login. When the kiosk PIN is off it simply answers `authenticated: true`. */
 export async function POST(request: Request) {
-  if (!isKioskAuthEnabled()) {
-    return NextResponse.json({ authenticated: true }, { headers: NO_STORE });
-  }
   return handlePinLogin(request, KIOSK_SESSION);
 }

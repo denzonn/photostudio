@@ -133,6 +133,17 @@ try {
     check("Gallery of a real event = 200 + photo list", gallery.status === 200 && Array.isArray(page.photos), `${page.photos?.length ?? 0} photos`);
   }
 
+  // ---- PIN settings (no writes: every request fails auth or validation) ----
+  check("PIN status without admin -> 401", (await call("GET", "/api/admin/pins", { headers: { Cookie: cookie } })).status === 401);
+  check("PIN status as admin (no Origin, like a browser GET) -> 200", (await call("GET", "/api/admin/pins", { headers: { Cookie: adminCookie } })).status === 200);
+  check("Change PIN without admin -> 401", (await call("PUT", "/api/admin/pins", { headers: json, body: '{"kioskPin":"1234"}' })).status === 401);
+  const pinPut = (body) => call("PUT", "/api/admin/pins", { headers: { ...json, Cookie: adminCookie }, body: JSON.stringify(body) });
+  check("Kiosk PIN with letters -> 400", (await pinPut({ kioskPin: "12ab" })).status === 400);
+  check("Kiosk PIN too short -> 400", (await pinPut({ kioskPin: "123" })).status === 400);
+  check("Admin PIN change with wrong current PIN -> 400", (await pinPut({ adminPin: "123456", currentAdminPin: "0000" })).status === 400);
+  check("Non-boolean kiosk switch -> 400", (await pinPut({ kioskAuthEnabled: "yes" })).status === 400);
+  check("Empty PIN change -> 400", (await pinPut({})).status === 400);
+
   check("PATCH built-in template -> 400", (await call("PATCH", "/api/templates/builtin-natal-2026", { headers: { ...admin, "Content-Type": "application/json" }, body: JSON.stringify({ name: "x" }) })).status === 400);
   check("DELETE built-in template -> 400", (await call("DELETE", "/api/templates/builtin-natal-2026", { headers: admin })).status === 400);
 

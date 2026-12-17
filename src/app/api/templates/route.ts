@@ -1,7 +1,6 @@
 import { NextResponse, connection } from "next/server";
-import { isAdminRequest } from "@/lib/auth/session";
+import { requireAdmin } from "@/lib/auth/session";
 import { jsonError } from "@/lib/http/responses";
-import { isSameOrigin } from "@/lib/http/same-origin";
 import {
   MAX_FRAME_BYTES,
   MAX_FRAME_SIDE,
@@ -25,9 +24,8 @@ export async function GET() {
 
 /** POST /api/templates (admin): multipart `name`, `slots` (JSON), `frame` (PNG). */
 export async function POST(request: Request) {
-  if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
-  if (!process.env.ADMIN_PIN_HASH) return jsonError("Master belum dikonfigurasi.", 503);
-  if (!isAdminRequest(request)) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
+  const denied = await requireAdmin(request);
+  if (denied) return denied;
 
   const declaredLength = Number(request.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_FRAME_BYTES + 65_536) {
