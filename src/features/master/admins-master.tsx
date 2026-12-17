@@ -59,20 +59,21 @@ export default function AdminsMaster() {
     setError("");
   }
 
-  async function send(payload: Record<string, unknown>, done: string) {
+  /** POST (new account) or PATCH `target`; the API answers with the fresh list either way. */
+  async function send(target: Account | null, payload: Record<string, unknown>, done: string) {
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const response = await fetch(selected ? `/api/admins/${selected.id}` : "/api/admins", {
-        method: selected ? "PATCH" : "POST",
+      const response = await fetch(target ? `/api/admins/${target.id}` : "/api/admins", {
+        method: target ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       if (!response.ok) throw new Error(await errorFrom(response));
       const body = (await response.json()) as { admins: Account[] };
       setAccounts(body.admins);
-      if (!selected) setName("");
+      if (!target) setName("");
       setPin("");
       setMessage(done);
     } catch (reason) {
@@ -87,36 +88,25 @@ export default function AdminsMaster() {
     if (!name.trim()) return setError("Nama wajib diisi.");
     if (selected) {
       if (pin && !PIN_PATTERN.test(pin)) return setError("PIN harus 6–12 angka.");
-      return send({ name, ...(pin ? { pin } : {}) }, pin ? "Disimpan. Admin ini harus masuk lagi dengan PIN baru." : "Disimpan.");
+      return send(selected, { name, ...(pin ? { pin } : {}) }, pin ? "Disimpan. Admin ini harus masuk lagi dengan PIN baru." : "Disimpan.");
     }
     if (!PIN_PATTERN.test(pin)) return setError("PIN harus 6–12 angka.");
-    return send({ name, pin }, `Akun ${name.trim()} dibuat. Beri tahu PIN-nya ke orangnya.`);
+    return send(null, { name, pin }, `Akun ${name.trim()} dibuat. Beri tahu PIN-nya ke orangnya.`);
+  }
+
+  function toggleActive(account: Account) {
+    if (account.isActive && !window.confirm(`Nonaktifkan ${account.name}? Ia langsung keluar dari master dan kiosk.`)) return;
+    void send(account, { isActive: !account.isActive }, account.isActive ? `${account.name} dinonaktifkan.` : `${account.name} diaktifkan lagi.`);
   }
 
   return (
     <section className="master-layout" aria-label="Admin photobooth">
       <form className="camera-controls" onSubmit={save}>
-        <p className="section-kicker">ADMIN PHOTOBOOTH</p>
+        <p className="section-kicker">{selected ? `UBAH: ${selected.name.toUpperCase()}` : "TAMBAH ADMIN"}</p>
         <p className="camera-help master-note">
           Tiap admin masuk master dengan PIN-nya sendiri dan hanya melihat event & template miliknya.
           PIN kiosk diatur sendiri oleh admin itu.
         </p>
-        <label className="field-label master-field" htmlFor="master-admin-account">Akun</label>
-        <select
-          id="master-admin-account"
-          className="camera-select"
-          value={selectedId}
-          disabled={!accounts || busy}
-          onChange={(event) => select(event.target.value)}
-        >
-          <option value="">+ Admin baru</option>
-          {accounts?.map((account) => (
-            <option key={account.id} value={account.id}>
-              {account.name}{account.isActive ? "" : " (nonaktif)"} · {account.eventCount} event
-              {account.kioskPinSet ? "" : " · PIN kiosk belum ada"}
-            </option>
-          ))}
-        </select>
         <label className="field-label master-field" htmlFor="master-admin-name">Nama</label>
         <input
           id="master-admin-name"
@@ -131,27 +121,48 @@ export default function AdminsMaster() {
         <input id="master-admin-pin" {...pinInput} value={pin} onChange={(event) => setPin(event.target.value.trim())} />
         <div className="camera-actions">
           <button className="button button-primary" type="submit" disabled={!accounts || busy}>
-            {busy ? "Menyimpan…" : selected ? "Simpan" : "Buat akun"}
+            {busy ? "Menyimpan…" : selected ? "Simpan perubahan" : "Buat akun"}
           </button>
           {selected && (
-            <button
-              className="button button-secondary"
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                send(
-                  { isActive: !selected.isActive },
-                  selected.isActive ? "Akun dinonaktifkan dan langsung keluar dari master & kiosk." : "Akun diaktifkan lagi.",
-                )
-              }
-            >
-              {selected.isActive ? "Nonaktifkan" : "Aktifkan"}
+            <button className="button button-secondary" type="button" disabled={busy} onClick={() => select("")}>
+              Batal
             </button>
           )}
         </div>
         {message && <p className="camera-help master-note" role="status">{message}</p>}
         {error && <p className="camera-error" role="alert">{error}</p>}
       </form>
+
+      <div className="camera-controls">
+        <p className="section-kicker">DAFTAR ADMIN PHOTOBOOTH ({accounts?.length ?? 0})</p>
+        {!accounts ? (
+          <p className="camera-help master-note">Memuat…</p>
+        ) : accounts.length === 0 ? (
+          <p className="camera-help master-note">Belum ada admin photobooth. Tambahkan di formulir.</p>
+        ) : (
+          <ul className="admin-list">
+            {accounts.map((account) => (
+              <li key={account.id} className={`admin-row${account.id === selectedId ? " is-selected" : ""}${account.isActive ? "" : " is-inactive"}`}>
+                <div className="admin-row-info">
+                  <strong>{account.name}</strong>
+                  <span>
+                    {account.isActive ? "Aktif" : "Nonaktif"} · {account.eventCount} event ·{" "}
+                    {account.kioskPinSet ? "PIN kiosk sudah ada" : "PIN kiosk belum ada"}
+                  </span>
+                </div>
+                <div className="admin-row-actions">
+                  <button className="button button-secondary" type="button" disabled={busy} onClick={() => select(account.id)}>
+                    Ubah
+                  </button>
+                  <button className="button button-secondary" type="button" disabled={busy} onClick={() => toggleActive(account)}>
+                    {account.isActive ? "Nonaktifkan" : "Aktifkan"}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }

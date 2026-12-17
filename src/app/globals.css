@@ -2054,3 +2054,46 @@ h1 em {
   border-bottom-color: var(--red);
   color: var(--ink);
 }
+
+.admin-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  background: var(--white);
+}
+
+.admin-row.is-selected {
+  border-color: var(--red);
+  box-shadow: 0 0 0 2px rgba(201, 85, 60, 0.2);
+}
+
+.admin-row.is-inactive .admin-row-info {
+  opacity: 0.55;
+}
+
+.admin-row-info {
+  display: grid;
+  gap: 4px;
+}
+
+.admin-row-info span {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.admin-row-actions {
+  display: flex;
+  gap: 8px;
+}
