@@ -14,7 +14,12 @@ function openImage(source: string): Promise<HTMLImageElement> {
   });
 }
 
-/** Draws `image` cropped to cover `slot` (center-crop), rotated around the slot center. */
+/**
+ * Draws `image` cropped to cover `slot` (center-crop), rotated around the slot center.
+ * Clipped to the slot: without it the overflow of a scaled photo (a portrait phone frame in a
+ * landscape slot overflows by hundreds of px) spills over neighbouring slots and later photos
+ * paint over earlier ones.
+ */
 function drawPhoto(
   context: CanvasRenderingContext2D,
   image: HTMLImageElement,
@@ -30,6 +35,9 @@ function drawPhoto(
   context.save();
   context.translate(slot.cx * frame.width, slot.cy * frame.height);
   context.rotate((slot.rotation * Math.PI) / 180);
+  context.beginPath();
+  context.rect(-slotWidth / 2, -slotHeight / 2, slotWidth, slotHeight);
+  context.clip();
   context.drawImage(image, -width / 2, -height / 2, width, height);
   context.restore();
 }
