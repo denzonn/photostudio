@@ -1,71 +1,121 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { CAMERA_STORAGE_KEY, MIRROR_STORAGE_KEY } from "@/lib/client/storage-keys";
-import { openDisplayChannel, type DisplayMessage, type DisplayState } from "./channel";
+import { ICE_SERVERS, iceGathered, type DisplayMessage, type DisplayState } from "./channel";
+
+const ANSWER_POLL_MS = 1000;
+const ANSWER_WAIT_MS = 45_000;
+const RETRY_MS = 2000;
+
+type LinkStatus = "connecting" | "waiting" | "live";
 
 /**
- * Guest monitor: full-screen live camera, countdown, flash and the finished collage with its QR.
- * It opens the locked camera itself and follows /capture over a BroadcastChannel; no controls.
+ * Guest monitor: full-screen live camera, countdown, flash and the finished collage with its QR,
+ * received over WebRTC from the /capture of the same kiosk PIN (this or another device). No controls.
  */
 export default function GuestDisplay() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<DisplayState | null>(null);
-  const [cameraError, setCameraError] = useState("");
-  const [mirror, setMirror] = useState(true);
+  const [photos, setPhotos] = useState<(string | null)[]>([]);
+  const [status, setStatus] = useState<LinkStatus>("connecting");
   const [flashKey, setFlashKey] = useState(0);
   const lastCountRef = useRef(0);
 
-  // Follow the operator screen.
+  // Connect, and reconnect whenever the link drops (operator reloaded, Wi-Fi hiccup, ...).
   useEffect(() => {
-    const channel = openDisplayChannel();
-    if (!channel) return;
-    channel.onmessage = (message: MessageEvent<DisplayMessage>) => {
-      if (message.data.type === "state") setState(message.data.state);
-      if (message.data.type === "closed") setState(null);
+    let stopped = false;
+    let pc: RTCPeerConnection | null = null;
+    let retryTimer = 0;
+
+    const retry = () => {
+      if (stopped) return;
+      pc?.close();
+      pc = null;
+      window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(() => void connect(), RETRY_MS);
     };
-    channel.postMessage({ type: "hello" } satisfies DisplayMessage);
-    return () => channel.close();
+
+    async function connect() {
+      if (stopped) return;
+      setStatus((current) => (current === "live" ? "connecting" : current));
+      const peer = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      pc = peer;
+      peer.addTransceiver("video", { direction: "recvonly" });
+      const channel = peer.createDataChannel("state");
+      channel.onmessage = (event: MessageEvent<string>) => {
+        const message = JSON.parse(event.data) as DisplayMessage;
+        if (message.type === "state") {
+          setState(message.state);
+          setPhotos((current) => Array.from({ length: message.slotCount }, (_, index) => current[index] ?? null));
+        } else {
+          setPhotos((current) => current.map((photo, index) => (index === message.index ? message.dataUrl : photo)));
+        }
+      };
+      peer.ontrack = (event) => {
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+        void video.play().catch(() => undefined);
+      };
+      peer.onconnectionstatechange = () => {
+        if (peer !== pc) return;
+        if (peer.connectionState === "connected") setStatus("live");
+        if (["failed", "closed", "disconnected"].includes(peer.connectionState)) {
+          setStatus("connecting");
+          retry();
+        }
+      };
+
+      try {
+        await peer.setLocalDescription(await peer.createOffer());
+        await iceGathered(peer);
+        const posted = await fetch("/api/display", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ offer: peer.localDescription?.sdp }),
+        });
+        if (posted.status === 401) return window.location.reload(); // kiosk session ended: PIN again
+        if (!posted.ok) throw new Error("offer rejected");
+        const { id } = (await posted.json()) as { id: string };
+
+        const deadline = Date.now() + ANSWER_WAIT_MS;
+        while (!stopped && peer === pc && Date.now() < deadline) {
+          const response = await fetch(`/api/display?id=${id}`, { cache: "no-store" });
+          const body: { answer?: string | null } = response.ok ? await response.json() : {};
+          if (body.answer) {
+            await peer.setRemoteDescription({ type: "answer", sdp: body.answer });
+            return;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, ANSWER_POLL_MS));
+        }
+        // Nobody answered: /capture of this team is not open (yet). Offer again.
+        if (!stopped && peer === pc) {
+          setStatus("waiting");
+          retry();
+        }
+      } catch {
+        if (peer === pc) {
+          setStatus("waiting");
+          retry();
+        }
+      }
+    }
+
+    void connect();
+    return () => {
+      stopped = true;
+      window.clearTimeout(retryTimer);
+      pc?.close();
+    };
   }, []);
 
   // Flash whenever a new photo lands.
   useEffect(() => {
-    const count = state?.photos.filter(Boolean).length ?? 0;
+    const count = photos.filter(Boolean).length;
     if (count > lastCountRef.current) setFlashKey((key) => key + 1);
     lastCountRef.current = count;
-  }, [state?.photos]);
+  }, [photos]);
 
-  // Own camera stream (same device as the operator screen; same browser, so same localStorage).
-  useEffect(() => {
-    let stream: MediaStream | null = null;
-    let cancelled = false;
-    const video = videoRef.current;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setMirror(window.localStorage.getItem(MIRROR_STORAGE_KEY) !== "false");
-    const deviceId = window.localStorage.getItem(CAMERA_STORAGE_KEY);
-    if (!deviceId || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Kamera belum dipilih. Pilih kamera di /setup pada browser ini.");
-      return;
-    }
-    navigator.mediaDevices
-      .getUserMedia({ video: { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
-      .then(async (opened) => {
-        if (cancelled) return opened.getTracks().forEach((track) => track.stop());
-        stream = opened;
-        if (video) {
-          video.srcObject = opened;
-          await video.play().catch(() => undefined);
-        }
-      })
-      .catch(() => !cancelled && setCameraError("Kamera tidak dapat dibuka di layar tamu."));
-    return () => {
-      cancelled = true;
-      stream?.getTracks().forEach((track) => track.stop());
-    };
-  }, []);
-
-  const isMirrored = state?.mirror ?? mirror;
-  const photos = state?.photos ?? [];
   const review = state?.stage === "review";
 
   return (
@@ -75,16 +125,21 @@ export default function GuestDisplay() {
     >
       <video
         ref={videoRef}
-        className={`guest-video${isMirrored ? " is-mirrored" : ""}${review ? " is-hidden" : ""}`}
+        className={`guest-video${state?.mirror === false ? "" : " is-mirrored"}${review || status !== "live" ? " is-hidden" : ""}`}
         autoPlay
         muted
         playsInline
       />
 
-      {!review && cameraError && <p className="guest-message">{cameraError}</p>}
-      {!state && !cameraError && <p className="guest-banner">Selamat datang! Silakan masuk frame 📸</p>}
+      {status !== "live" && (
+        <p className="guest-message">
+          {status === "waiting"
+            ? "Menunggu sesi foto dibuka… (buka /capture dengan PIN kiosk yang sama)"
+            : "Menyambungkan ke kamera…"}
+        </p>
+      )}
 
-      {!review && state && (
+      {status === "live" && !review && state && (
         <>
           {state.countdown !== null && (
             <div className="guest-countdown" key={state.countdown}>
@@ -106,7 +161,7 @@ export default function GuestDisplay() {
         </>
       )}
 
-      {review && state && (
+      {status === "live" && review && state && (
         <section className="guest-review">
           <div className="guest-collage" style={{ aspectRatio: `${state.template.width} / ${state.template.height}` }}>
             {photos.map((photo, index) => (

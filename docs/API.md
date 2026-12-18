@@ -27,6 +27,9 @@ Endpoint yang mengubah data (`POST`) mewajibkan header `Origin` sama dengan `Hos
 | `PATCH /api/events/[id]` | same-origin + sesi admin | Ubah `name`, `templateId`, `isActive`, `retentionDays` |
 | `GET /api/events/[id]/photos?before=` | sesi admin | Foto event (sama seperti galeri), untuk dikelola di `/master` |
 | `DELETE /api/events/[id]/photos` | same-origin + sesi admin | `{ slugs: string[] }` (1–100): hapus permanen baris + file foto & thumbnail |
+| `GET /api/display` | sesi kiosk | `/capture`: layar tamu milik pemilik PIN kiosk yang sama yang menunggu tersambung. `?id=`: jawaban untuk layar tamu |
+| `POST /api/display` | same-origin + sesi kiosk | `/display` mengirim offer WebRTC (SDP) |
+| `PUT /api/display` | same-origin + sesi kiosk | `/capture` menjawab `{ id, answer }`. Video lewat langsung antar perangkat, bukan lewat server |
 | `GET /api/gallery/[code]?before=` | – (kode = rahasia) | Satu halaman (48) foto event, terbaru dulu, thumbnail signed URL 1 jam |
 | `GET /g/[code]` | – | Halaman galeri untuk tamu (noindex) |
 | `GET /api/templates` | – | Bawaan dulu, lalu hasil upload. Dengan sesi admin: hanya yang boleh dipakai admin itu. `?for=kiosk`: semua |

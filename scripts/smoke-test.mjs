@@ -183,6 +183,10 @@ try {
   const badEvent = await call("POST", "/api/photos", { headers: { ...origin, Cookie: cookie }, body: badEventForm });
   check("Upload with malformed eventId -> 400 (no write)", badEvent.status === 400, `status ${badEvent.status}`);
 
+  check("Display handshake without kiosk session -> 401", (await call("GET", "/api/display")).status === 401);
+  check("Display offer without Origin -> 403", (await call("POST", "/api/display", { headers: { "Content-Type": "application/json" }, body: '{"offer":"x"}' })).status === 403);
+  check("Display offer without kiosk session -> 401", (await call("POST", "/api/display", { headers: json, body: '{"offer":"x"}' })).status === 401);
+  check("Display answer without kiosk session -> 401", (await call("PUT", "/api/display", { headers: json, body: '{"id":"x","answer":"x"}' })).status === 401);
   check("/p/<bad slug> -> 404", (await call("GET", "/p/abc")).status === 404);
   check("Cron without secret -> 401", (await call("GET", "/api/cron/cleanup")).status === 401);
   check("Cron wrong secret -> 401", (await call("GET", "/api/cron/cleanup", { headers: { Authorization: "Bearer wrong" } })).status === 401);

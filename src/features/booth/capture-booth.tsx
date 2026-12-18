@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CAMERA_STORAGE_KEY, MIRROR_STORAGE_KEY } from "@/lib/client/storage-keys";
-import { openDisplayChannel, type DisplayMessage, type DisplayState } from "@/features/display/channel";
+import { createDisplayLink, type DisplayLink } from "@/features/display/link";
 import { fetchEventsWithTemplates, getSelectedEventId } from "@/lib/events/client";
 import type { KioskEvent } from "@/lib/events/model";
 import type { PhotoTemplate } from "@/lib/templates/model";
@@ -83,6 +83,7 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
   const archiveRequestRef = useRef(0);
   const photoExpiresAtRef = useRef("");
   const thumbBlobRef = useRef<Blob | null>(null);
+  const displayLinkRef = useRef<DisplayLink | null>(null);
 
   const [status, setStatus] = useState<BoothStatus>("connecting");
   const [stage, setStage] = useState<BoothStage>("capture");
@@ -151,6 +152,7 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
         }
 
         streamRef.current = stream;
+        displayLinkRef.current?.setStream(stream);
         if (!videoElement) throw new Error("Preview kamera tidak tersedia.");
         videoElement.srcObject = stream;
         await videoElement.play();
@@ -184,46 +186,39 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
       }
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
+      displayLinkRef.current?.setStream(null);
       if (videoElement) videoElement.srcObject = null;
     };
   }, [stage]);
 
-  // ---- Guest monitor (/display) -----------------------------------------------------------
+  // ---- Guest monitor (/display, this or another device with the same kiosk PIN) --------------
 
-  const displayState: DisplayState = {
-    stage,
-    template: { frameUrl: template.frameUrl, width: template.width, height: template.height, slots: template.slots },
-    photos,
-    currentShot,
-    countdown,
-    mirror: mirrorPreview,
-    qrDataUrl: qrCodeDataUrl,
-    uploadStatus,
-  };
-  const displayStateRef = useRef(displayState);
-  const displayChannelRef = useRef<BroadcastChannel | null>(null);
+  const [displayCount, setDisplayCount] = useState(0);
 
   useEffect(() => {
-    const channel = openDisplayChannel();
-    if (!channel) return;
-    displayChannelRef.current = channel;
-    channel.onmessage = (message: MessageEvent<DisplayMessage>) => {
-      if (message.data.type === "hello") {
-        channel.postMessage({ type: "state", state: displayStateRef.current } satisfies DisplayMessage);
-      }
-    };
+    const link = createDisplayLink(setDisplayCount);
+    displayLinkRef.current = link;
+    link.setStream(streamRef.current);
     return () => {
-      channel.postMessage({ type: "closed" } satisfies DisplayMessage);
-      channel.close();
-      displayChannelRef.current = null;
+      link.stop();
+      displayLinkRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    displayStateRef.current = displayState;
-    displayChannelRef.current?.postMessage({ type: "state", state: displayState } satisfies DisplayMessage);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- displayState is rebuilt from exactly these values
-  }, [stage, photos, currentShot, countdown, mirrorPreview, qrCodeDataUrl, uploadStatus]);
+    displayLinkRef.current?.publish(
+      {
+        stage,
+        template: { frameUrl: template.frameUrl, width: template.width, height: template.height, slots: template.slots },
+        currentShot,
+        countdown,
+        mirror: mirrorPreview,
+        qrDataUrl: qrCodeDataUrl,
+        uploadStatus,
+      },
+      photos,
+    );
+  }, [stage, template, photos, currentShot, countdown, mirrorPreview, qrCodeDataUrl, uploadStatus]);
 
   function openGuestDisplay() {
     window.open("/display", "photobooth-display", "popup,width=1280,height=720");
@@ -489,7 +484,7 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
           </button>
         )}
         <button className="capture-review-back" type="button" onClick={openGuestDisplay}>
-          Layar tamu ↗
+          {displayCount > 0 ? `Layar tamu: ${displayCount} tersambung` : "Layar tamu ↗"}
         </button>
         <span className="setup-step">{stage === "capture" ? "PENGAMBILAN FOTO" : "PRATINJAU HASIL"}</span>
       </header>
