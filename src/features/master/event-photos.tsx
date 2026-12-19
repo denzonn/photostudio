@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { GalleryPage, GalleryPhoto } from "@/lib/events/model";
+import { makeZip } from "./zip";
 
 const MAX_DELETE = 100;
 
@@ -76,6 +77,56 @@ export default function EventPhotos({ eventId, onDeleted }: { eventId: string; o
     });
   }
 
+  async function downloadAll() {
+    if (state !== "ready") return;
+    setState("busy");
+    setError("");
+    setMessage("Mengumpulkan daftar foto…");
+    try {
+      const all: GalleryPage["photos"] = [];
+      let first: GalleryPage | null = null;
+      let before: string | null = null;
+      do {
+        const page = await loadPage(eventId, before);
+        first ??= page;
+        all.push(...page.photos);
+        before = page.nextCursor;
+      } while (before);
+      if (all.length === 0) throw new Error("Belum ada foto untuk diunduh.");
+
+      const files: { name: string; data: Uint8Array<ArrayBuffer> }[] = new Array(all.length);
+      let done = 0;
+      let next = 0;
+      const worker = async () => {
+        while (next < all.length) {
+          const index = next++;
+          const photo = all[index];
+          const response = await fetch(`/api/photos/${photo.slug}/download`, { cache: "no-store" });
+          if (!response.ok) throw new Error(`Foto ke-${index + 1} gagal diunduh.`);
+          const blob = await response.blob();
+          const extension = blob.type === "image/png" ? "png" : "jpg";
+          const stamp = photo.createdAt.replace(/[:.]/g, "-").slice(0, 19);
+          files[index] = { name: `${String(index + 1).padStart(3, "0")}_${stamp}.${extension}`, data: new Uint8Array(await blob.arrayBuffer()) };
+          setMessage(`Mengunduh foto ${++done}/${all.length}…`);
+        }
+      };
+      await Promise.all(Array.from({ length: 4 }, worker));
+
+      const url = URL.createObjectURL(makeZip(files));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${(first?.eventName || "event").replace(/[^\w-]+/g, "-")}-foto.zip`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setMessage(`${all.length} foto diunduh sebagai ZIP.`);
+    } catch (reason) {
+      setMessage("");
+      setError(reason instanceof Error ? reason.message : "Foto belum dapat diunduh.");
+    } finally {
+      setState("ready");
+    }
+  }
+
   const allSelected = photos.length > 0 && photos.every((photo) => selected.has(photo.slug));
 
   async function removeSelected() {
@@ -129,6 +180,9 @@ export default function EventPhotos({ eventId, onDeleted }: { eventId: string; o
               onClick={removeSelected}
             >
               {state === "busy" ? "Memproses…" : `Hapus terpilih (${selected.size})`}
+            </button>
+            <button className="button-secondary" type="button" disabled={state !== "ready"} onClick={downloadAll}>
+              Unduh semua (ZIP)
             </button>
           </>
         )}
