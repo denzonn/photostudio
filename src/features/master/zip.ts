@@ -12,16 +12,19 @@ function crc32(bytes: Uint8Array) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/** Builds a ZIP archive from in-memory files. */
-export function makeZip(files: { name: string; data: Uint8Array<ArrayBuffer> }[]): Blob {
+/**
+ * Builds a ZIP archive. File contents stay Blobs (the browser may keep them on disk) and are read one
+ * at a time for the checksum, so a big event does not have to fit in the tab's memory.
+ */
+export async function makeZip(files: { name: string; data: Blob }[]): Promise<Blob> {
   const parts: BlobPart[] = [];
   const central: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
 
   for (const file of files) {
     const name = new TextEncoder().encode(file.name);
-    const crc = crc32(file.data);
-    const size = file.data.length;
+    const crc = crc32(new Uint8Array(await file.data.arrayBuffer()));
+    const size = file.data.size;
 
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);

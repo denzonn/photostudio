@@ -36,7 +36,11 @@ export default function PinMaster() {
         if (!response.ok) throw new Error(await errorFrom(response));
         return response.json() as Promise<PinStatus>;
       })
-      .then((next) => !cancelled && setStatus(next))
+      .then((next) => {
+        if (cancelled) return;
+        setStatus(next);
+        setError("");
+      })
       .catch((reason: Error) => !cancelled && setError(reason.message));
     return () => {
       cancelled = true;

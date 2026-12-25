@@ -1,5 +1,5 @@
 import { NextResponse, connection } from "next/server";
-import { adminScope, getAdminSession, requireAdmin } from "@/lib/auth/session";
+import { adminScope, getAdminSession, requireAdmin, sessionUnavailable, type AdminSession } from "@/lib/auth/session";
 import { jsonError } from "@/lib/http/responses";
 import {
   MAX_FRAME_BYTES,
@@ -21,7 +21,12 @@ export const maxDuration = 30;
 export async function GET(request: Request) {
   await connection();
   const forKiosk = new URL(request.url).searchParams.get("for") === "kiosk";
-  const session = forKiosk ? null : await getAdminSession(request);
+  let session: AdminSession | null;
+  try {
+    session = forKiosk ? null : await getAdminSession(request);
+  } catch (error) {
+    return sessionUnavailable(error);
+  }
   return NextResponse.json(
     { templates: await listTemplates(session ? adminScope(session) : { all: true }) },
     { headers: { "Cache-Control": "no-store" } },

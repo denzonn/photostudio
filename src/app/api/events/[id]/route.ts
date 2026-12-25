@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminScope, requireAdmin } from "@/lib/auth/session";
 import { parseEventName, parseRetentionDays, parseTemplateId } from "@/lib/events/model";
-import { updateEvent } from "@/lib/events/store";
+import { eventUsesTemplate, updateEvent } from "@/lib/events/store";
 import { jsonError } from "@/lib/http/responses";
 import { isTemplateVisible } from "@/lib/templates/store";
 
@@ -10,6 +10,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const auth = await requireAdmin(request);
   if (auth.denied) return auth.denied;
   const scope = adminScope(auth.session);
+  const { id } = await context.params;
 
   let body: Record<string, unknown>;
   try {
@@ -30,7 +31,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const templateId = parseTemplateId(body.templateId);
     if (!templateId) return jsonError("Template tidak valid.", 400);
     try {
-      if (!(await isTemplateVisible(templateId, scope))) return jsonError("Template tidak ditemukan.", 400);
+      // Keeping the current template is always fine: the main admin may have assigned one this admin cannot see.
+      if (!(await isTemplateVisible(templateId, scope)) && !(await eventUsesTemplate(id, templateId, scope))) {
+        return jsonError("Template tidak ditemukan.", 400);
+      }
     } catch {
       return jsonError("API acara sedang tidak tersedia.", 503);
     }
@@ -47,7 +51,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
   if (Object.keys(changes).length === 0) return jsonError("Tidak ada perubahan.", 400);
 
-  const result = await updateEvent((await context.params).id, changes, scope);
+  const result = await updateEvent(id, changes, scope);
   if (!result.ok) return jsonError(result.error, result.status);
   return NextResponse.json({ event: result.event });
 }

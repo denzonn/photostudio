@@ -12,6 +12,7 @@ export default function CameraSetup() {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const connectIdRef = useRef(0);
   const [devices, setDevices] = useState<CameraDevice[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [status, setStatus] = useState<CameraStatus>("idle");
@@ -45,7 +46,9 @@ export default function CameraSetup() {
     });
   }, []);
 
+  /** Also cancels a connect still waiting for the camera (see connectIdRef). */
   const stopCurrentStream = useCallback(() => {
+    connectIdRef.current += 1;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -62,6 +65,7 @@ export default function CameraSetup() {
     setErrorMessage("");
     setIsOpeningBooth(false);
     stopCurrentStream();
+    const connectId = connectIdRef.current;
 
     const device = deviceId ? { deviceId: { exact: deviceId } } : {};
     const videoConstraints: MediaTrackConstraints[] = [
@@ -78,7 +82,14 @@ export default function CameraSetup() {
         break;
       } catch (error) {
         lastError = error;
+        // Asking again right after a refusal makes the browser block the camera for good.
+        if (error instanceof DOMException && error.name === "NotAllowedError") break;
       }
+    }
+
+    if (connectId !== connectIdRef.current) {
+      stream?.getTracks().forEach((item) => item.stop());
+      return;
     }
 
     if (!stream) {
@@ -110,12 +121,14 @@ export default function CameraSetup() {
       try {
         await videoRef.current.play();
       } catch {
+        if (connectId !== connectIdRef.current) return;
         setStatus("error");
         setErrorMessage("Preview kamera tidak dapat diputar. Coba muat ulang halaman setup.");
         return;
       }
     }
 
+    if (connectId !== connectIdRef.current) return;
     const actualDeviceId = track.getSettings().deviceId;
     if (actualDeviceId) setSelectedId(actualDeviceId);
     setStatus("ready");
@@ -130,6 +143,10 @@ export default function CameraSetup() {
     return () => {
       navigator.mediaDevices?.removeEventListener("devicechange", handleDeviceChange);
       stopCurrentStream();
+      // Next.js keeps this page's state while it is hidden; coming back must not claim a live camera.
+      setStatus("idle");
+      setErrorMessage("");
+      setIsOpeningBooth(false);
     };
   }, [refreshDevices, stopCurrentStream]);
 

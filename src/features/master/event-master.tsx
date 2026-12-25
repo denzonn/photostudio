@@ -1,7 +1,7 @@
 "use client";
 
 import QRCode from "qrcode";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MAX_EVENT_NAME, type AdminEvent } from "@/lib/events/model";
 import { fetchTemplates } from "@/lib/templates/client";
 import { BUILTIN_TEMPLATE, type PhotoTemplate } from "@/lib/templates/model";
@@ -31,11 +31,15 @@ export default function EventMaster() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [zipping, setZipping] = useState(false);
+  /** The draft has unsaved edits. */
+  const dirty = useRef(false);
 
   const current = events.find((event) => event.id === draft.id);
   const galleryUrl = current && typeof window !== "undefined" ? `${window.location.origin}/g/${current.galleryCode}` : "";
 
-  async function reload(selectId?: string) {
+  /** Refreshes the lists. An edited draft is kept, an untouched one is refreshed: this also runs when returning from another master tab. */
+  async function reload() {
     try {
       const [response, templateList] = await Promise.all([
         fetch("/api/events", { cache: "no-store" }),
@@ -43,10 +47,17 @@ export default function EventMaster() {
       ]);
       if (!response.ok) throw new Error(await errorFrom(response));
       const body: { events: AdminEvent[] } = await response.json();
+      // After the admin session ends, the API answers with the kiosk's list (no gallery codes) if this browser is also a kiosk.
+      if (body.events.some((event) => !event.galleryCode)) throw new Error("Sesi admin berakhir. Masukkan PIN lagi.");
       setEvents(body.events);
       setTemplates(templateList);
-      const next = body.events.find((event) => event.id === selectId) ?? body.events[0];
-      setDraft(next ? { ...next } : NEW_EVENT);
+      const keep = dirty.current;
+      setDraft((value) => {
+        if (keep) return value;
+        const fresh = value === NEW_EVENT ? body.events[0] : body.events.find((event) => event.id === value.id);
+        return fresh ? { ...fresh } : value;
+      });
+      setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Daftar event tidak dapat dimuat.");
     }
@@ -71,6 +82,8 @@ export default function EventMaster() {
   }, [galleryUrl]);
 
   function update(changes: Partial<Draft>) {
+    if (busy) return; // The saved event replaces the draft when the request finishes.
+    dirty.current = true;
     setDraft((value) => ({ ...value, ...changes }));
     setMessage("");
   }
@@ -93,8 +106,11 @@ export default function EventMaster() {
         body: payload,
       });
       if (!response.ok) throw new Error(await errorFrom(response));
-      const body: { event: AdminEvent } = await response.json();
-      await reload(body.event.id);
+      const { event }: { event: AdminEvent } = await response.json();
+      // Straight from the answer: if a refetch failed here, the form would still say "Buat event" and create it twice.
+      setEvents((list) => (draft.id ? list.map((item) => (item.id === event.id ? event : item)) : [event, ...list]));
+      dirty.current = false;
+      setDraft({ ...event });
       setMessage(draft.id ? "Event tersimpan." : "Event dibuat. Pilih event ini di halaman setup kiosk.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Event belum dapat disimpan.");
@@ -122,10 +138,11 @@ export default function EventMaster() {
           className="camera-select"
           id="master-event"
           value={draft.id ?? ""}
-          disabled={busy}
+          disabled={busy || zipping}
           onChange={(event) => {
             const found = events.find((item) => item.id === event.target.value);
-            setDraft(found ? { ...found } : NEW_EVENT);
+            dirty.current = false;
+            setDraft({ ...(found ?? NEW_EVENT) });
             setMessage("");
             setError("");
           }}
@@ -220,7 +237,7 @@ export default function EventMaster() {
           <p className="camera-help">Simpan event dulu untuk mendapatkan link dan QR galeri.</p>
         )}
       </div>
-      {current && <EventPhotos eventId={current.id} onDeleted={() => void reload(current.id)} />}
+      {current && <EventPhotos key={current.id} eventId={current.id} onDeleted={() => void reload()} onZipping={setZipping} />}
     </section>
   );
 }

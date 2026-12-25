@@ -7,6 +7,7 @@ const DELETE_BATCH_SIZE = 100;
 const MAX_EXPIRED_ROUNDS = 20;
 const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
 const ORPHAN_LOOKUP_CHUNK = 100;
+const LIST_PAGE_SIZE = 1000;
 
 export interface CleanupSummary {
   deleted: number;
@@ -56,7 +57,10 @@ async function removeOrphanedObjects(
   supabase: ReturnType<typeof createSupabaseAdminClient>,
 ): Promise<number> {
   const { data: events, error } = await supabase.from("events").select("id");
-  if (error || !events) return 0;
+  if (error) {
+    console.error("Orphan sweep event lookup failed:", error.message);
+    return 0;
+  }
 
   let orphans = 0;
   for (const event of events) orphans += await removeOrphansInFolder(supabase, event.id);
@@ -67,16 +71,25 @@ async function removeOrphansInFolder(
   supabase: ReturnType<typeof createSupabaseAdminClient>,
   eventId: string,
 ): Promise<number> {
-  const { data: objects, error: listError } = await supabase.storage
-    .from(PHOTOS_BUCKET)
-    .list(eventId, { limit: 1000, sortBy: { column: "created_at", order: "asc" } });
-
-  if (listError || !objects?.length) return 0;
-
   const cutoff = Date.now() - ORPHAN_MIN_AGE_MS;
-  const candidatePaths = objects
-    .filter((object) => object.created_at && Date.parse(object.created_at) < cutoff)
-    .map((object) => `${eventId}/${object.name}`);
+  const candidatePaths: string[] = [];
+  // List every page before deleting anything, so removals do not shift the offsets.
+  for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
+    const { data: objects, error: listError } = await supabase.storage
+      .from(PHOTOS_BUCKET)
+      .list(eventId, { limit: LIST_PAGE_SIZE, offset, sortBy: { column: "name", order: "asc" } });
+    if (listError) {
+      console.error("Orphan sweep listing failed:", listError.message);
+      return 0;
+    }
+
+    for (const object of objects) {
+      // `updated_at`: a retried upload overwrites its old file and may still be inserting its row.
+      const writtenAt = object.updated_at ?? object.created_at;
+      if (writtenAt && Date.parse(writtenAt) < cutoff) candidatePaths.push(`${eventId}/${object.name}`);
+    }
+    if (objects.length < LIST_PAGE_SIZE) break;
+  }
 
   let orphans = 0;
   // Query in small chunks so PostgREST `.in(...)` stays well below URL length limits.
@@ -87,15 +100,19 @@ async function removeOrphansInFolder(
       .select("storage_path")
       .in("storage_path", [...new Set(chunk.map(mainPath))]);
 
-    if (knownError) continue;
+    if (knownError) {
+      console.error("Orphan sweep photo lookup failed:", knownError.message);
+      continue;
+    }
 
-    const knownPaths = new Set((known ?? []).map((row) => row.storage_path));
+    const knownPaths = new Set(known.map((row) => row.storage_path));
     // A thumbnail belongs to `<slug>.jpg`; it is an orphan only when that collage row is gone.
     const orphanPaths = chunk.filter((path) => !knownPaths.has(mainPath(path)));
     if (orphanPaths.length === 0) continue;
 
     const { error: removeError } = await supabase.storage.from(PHOTOS_BUCKET).remove(orphanPaths);
-    if (!removeError) orphans += orphanPaths.length;
+    if (removeError) console.error("Orphan removal failed:", removeError.message);
+    else orphans += orphanPaths.length;
   }
 
   return orphans;

@@ -17,6 +17,7 @@ export const PIN_PATTERN = /^\d{4,12}$/;
 const CACHE_MS = 10_000;
 
 let cached: { at: number; config: PinConfig } | null = null;
+let saves = 0;
 
 function fromEnvAnd(saved: Partial<Record<SettingKey, string>>): PinConfig {
   const adminPinHash = saved.admin_pin_hash || process.env.ADMIN_PIN_HASH || null;
@@ -28,20 +29,22 @@ function fromEnvAnd(saved: Partial<Record<SettingKey, string>>): PinConfig {
 }
 
 /**
- * Cached for 10s per server instance. If the DB cannot be read, the last known config is kept
- * (falling back to .env only when nothing was ever loaded).
+ * Cached for 10s per server instance. If the DB cannot be read, the last known config is kept; when
+ * nothing was ever loaded this throws, because the .env PIN may have been replaced from /master.
  */
 export async function getPinConfig(): Promise<PinConfig> {
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.config;
+  const savesBefore = saves;
   try {
     const supabase = createSupabaseAdminClient();
     const { data, error } = await supabase.from("settings").select("key,value");
     if (error) throw new Error(error.message);
     const saved = Object.fromEntries((data ?? []).map((row) => [row.key, row.value]));
-    cached = { at: Date.now(), config: fromEnvAnd(saved) };
+    // A PIN saved while this read was in flight wins over the (possibly older) rows read here.
+    if (!cached || savesBefore === saves) cached = { at: Date.now(), config: fromEnvAnd(saved) };
   } catch (error) {
     console.error("PIN settings lookup failed:", error instanceof Error ? error.message : "Unknown error");
-    if (!cached) return fromEnvAnd({});
+    if (!cached) throw error;
   }
   return cached.config;
 }
@@ -62,5 +65,15 @@ export async function savePinSettings(values: Partial<Record<SettingKey, string>
   const supabase = createSupabaseAdminClient();
   const { error } = await supabase.from("settings").upsert(rows);
   if (error) throw new Error(error.message);
-  cached = null;
+  saves += 1;
+  if (!cached) return;
+  const { config } = cached;
+  cached = {
+    at: Date.now(),
+    config: {
+      kioskPinHash: values.kiosk_pin_hash ?? config.kioskPinHash,
+      adminPinHash: values.admin_pin_hash ?? config.adminPinHash,
+      adminPinSource: values.admin_pin_hash ? "master" : config.adminPinSource,
+    },
+  };
 }

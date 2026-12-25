@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { fetchTemplates } from "@/lib/templates/client";
 import {
+  BUILTIN_TEMPLATE,
   MAX_FRAME_BYTES,
   MAX_FRAME_SIDE,
   MAX_TEMPLATE_NAME,
@@ -13,6 +14,16 @@ import {
   type TemplateSlot,
 } from "@/lib/templates/model";
 import SlotEditor from "./slot-editor";
+
+/** Any see-through pixel? Checked on a small copy: photo holes are big enough to survive the downscale. */
+function hasTransparentPixel(image: HTMLImageElement) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 200;
+  const context = canvas.getContext("2d");
+  if (!context) return true;
+  context.drawImage(image, 0, 0, 200, 200);
+  return context.getImageData(0, 0, 200, 200).data.some((value, index) => index % 4 === 3 && value < 255);
+}
 
 /** What is being edited: an existing template (`id`) or a new upload (`file`). */
 interface Draft {
@@ -26,14 +37,18 @@ interface Draft {
   builtin: boolean;
 }
 
+const OPAQUE_FRAME =
+  "Frame ini tidak punya area transparan, jadi foto kamera akan tertutup frame. " +
+  "Hapus foto contoh / kosongkan bagian foto sampai transparan, lalu ekspor ulang sebagai PNG.";
+
 const NEW_SLOT: TemplateSlot = { cx: 0.5, cy: 0.5, w: 0.6, h: 0.25, rotation: 0 };
 
 const toDraft = (template: PhotoTemplate): Draft => ({ ...template, slots: template.slots.map((s) => ({ ...s })) });
 
-function readImageSize(url: string) {
-  return new Promise<{ width: number; height: number }>((resolve, reject) => {
+function readImage(url: string) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new window.Image();
-    image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+    image.onload = () => resolve(image);
     image.onerror = () => reject(new Error("File tidak dapat dibaca sebagai gambar."));
     image.src = url;
   });
@@ -48,17 +63,28 @@ export default function TemplateMaster() {
   const [templates, setTemplates] = useState<PhotoTemplate[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selectedSlot, setSelectedSlot] = useState(0);
+  /** Raw text while the rotation number is typed; a lone "-" reads as "" and must not become 0. */
+  const [rotationText, setRotationText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  async function reload(selectId?: string) {
+  const previewUrl = useRef<string | null>(null);
+  /** The draft has unsaved edits. */
+  const dirty = useRef(false);
+
+  /** Loads the list. An edited draft is kept, an untouched one is refreshed: this also runs when returning from another master tab. */
+  async function reload() {
     try {
       const list = await fetchTemplates();
       setTemplates(list);
-      const next = list.find((item) => item.id === selectId) ?? list[0];
-      setDraft(toDraft(next));
-      setSelectedSlot(0);
+      const keep = dirty.current;
+      setDraft((current) => {
+        if (current && (keep || current.file)) return current;
+        const fresh = current ? list.find((item) => item.id === current.id) : list[0];
+        return fresh ? toDraft(fresh) : current;
+      });
+      setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Daftar template tidak dapat dimuat.");
     }
@@ -68,15 +94,16 @@ export default function TemplateMaster() {
     void Promise.resolve().then(() => reload());
   }, []);
 
-  // Release the local preview URL of an upload when it is replaced or the page closes.
-  useEffect(() => {
-    const url = draft?.file ? draft.frameUrl : null;
-    return () => {
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [draft?.file, draft?.frameUrl]);
+  function show(template: PhotoTemplate) {
+    dirty.current = false;
+    setDraft(toDraft(template));
+    setSelectedSlot(0);
+    setRotationText(null);
+  }
 
   function update(changes: Partial<Draft>) {
+    if (busy) return; // The saved template replaces the draft when the request finishes.
+    dirty.current = true;
     setDraft((current) => (current ? { ...current, ...changes } : current));
     setMessage("");
   }
@@ -96,18 +123,16 @@ export default function TemplateMaster() {
     if (file.type !== "image/png") return setError("Frame harus berupa file PNG (dengan lubang transparan).");
     if (file.size > MAX_FRAME_BYTES) return setError("Ukuran frame maksimal 5 MB.");
 
-    const info = readPngInfo(new Uint8Array(await file.arrayBuffer()));
+    const bytes = await file.arrayBuffer().catch(() => null);
+    if (!bytes) return setError("File tidak dapat dibaca.");
+    const info = readPngInfo(new Uint8Array(bytes));
     if (!info) return setError("File ini bukan PNG yang valid.");
-    if (!info.hasAlpha) {
-      return setError(
-        "Frame ini tidak punya area transparan, jadi foto kamera akan tertutup frame. " +
-          "Hapus foto contoh / kosongkan bagian foto sampai transparan, lalu ekspor ulang sebagai PNG.",
-      );
-    }
+    if (!info.hasAlpha) return setError(OPAQUE_FRAME);
 
     const url = URL.createObjectURL(file);
     try {
-      const size = await readImageSize(url);
+      const image = await readImage(url);
+      const size = { width: image.naturalWidth, height: image.naturalHeight };
       const sides = [size.width, size.height];
       if (sides.some((side) => side < MIN_FRAME_SIDE || side > MAX_FRAME_SIDE)) {
         URL.revokeObjectURL(url);
@@ -115,6 +140,14 @@ export default function TemplateMaster() {
           `Ukuran frame ${size.width}×${size.height} px. Harus ${MIN_FRAME_SIDE}–${MAX_FRAME_SIDE} px per sisi.`,
         );
       }
+      if (!hasTransparentPixel(image)) {
+        // An alpha channel alone is not enough: every pixel may still be solid.
+        URL.revokeObjectURL(url);
+        return setError(OPAQUE_FRAME);
+      }
+      // Not in an effect cleanup: that also runs when this tab is only hidden, and would break the preview.
+      if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+      previewUrl.current = url;
       setDraft({
         file,
         name: file.name.replace(/\.png$/i, "").slice(0, MAX_TEMPLATE_NAME),
@@ -124,6 +157,7 @@ export default function TemplateMaster() {
         builtin: false,
       });
       setSelectedSlot(0);
+      setRotationText(null);
       setMessage("Frame dimuat. Atur kotak foto, lalu tekan Simpan.");
     } catch (reason) {
       URL.revokeObjectURL(url);
@@ -152,8 +186,12 @@ export default function TemplateMaster() {
         });
       }
       if (!response.ok) throw new Error(await errorFrom(response));
-      const body: { template: PhotoTemplate } = await response.json();
-      await reload(body.template.id);
+      const { template }: { template: PhotoTemplate } = await response.json();
+      // Straight from the answer: if a refetch failed here, saving again would upload the template twice.
+      setTemplates((list) =>
+        draft.id ? list.map((item) => (item.id === template.id ? template : item)) : [...list, template],
+      );
+      show(template);
       setMessage("Template tersimpan. Pilih di halaman setup untuk dipakai.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Template belum dapat disimpan.");
@@ -170,7 +208,9 @@ export default function TemplateMaster() {
     try {
       const response = await fetch(`/api/templates/${draft.id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(await errorFrom(response));
-      await reload();
+      const rest = templates.filter((item) => item.id !== draft.id);
+      setTemplates(rest);
+      show(rest[0] ?? BUILTIN_TEMPLATE);
       setMessage("Template dihapus.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Template belum dapat dihapus.");
@@ -196,8 +236,7 @@ export default function TemplateMaster() {
           onChange={(event) => {
             const found = templates.find((item) => item.id === event.target.value);
             if (found) {
-              setDraft(toDraft(found));
-              setSelectedSlot(0);
+              show(found);
               setMessage("");
               setError("");
             }
@@ -256,12 +295,14 @@ export default function TemplateMaster() {
                       min={-180}
                       max={180}
                       step={0.5}
-                      value={slot.rotation}
+                      value={rotationText ?? slot.rotation}
                       aria-label="Rotasi dalam derajat"
                       onChange={(event) => {
+                        setRotationText(event.target.value);
                         const value = Number(event.target.value);
-                        if (Number.isFinite(value)) updateSlot({ rotation: Math.min(180, Math.max(-180, value)) });
+                        if (event.target.value && Number.isFinite(value)) updateSlot({ rotation: Math.min(180, Math.max(-180, value)) });
                       }}
+                      onBlur={() => setRotationText(null)}
                     />
                     <span>°</span>
                   </div>
@@ -270,7 +311,7 @@ export default function TemplateMaster() {
                   <button
                     className="button-secondary"
                     type="button"
-                    disabled={draft.slots.length >= MAX_TEMPLATE_SLOTS}
+                    disabled={busy || draft.slots.length >= MAX_TEMPLATE_SLOTS}
                     onClick={() => {
                       update({ slots: [...draft.slots, { ...NEW_SLOT }] });
                       setSelectedSlot(draft.slots.length);
@@ -281,7 +322,7 @@ export default function TemplateMaster() {
                   <button
                     className="button-secondary"
                     type="button"
-                    disabled={draft.slots.length <= 1}
+                    disabled={busy || draft.slots.length <= 1}
                     onClick={() => {
                       update({ slots: draft.slots.filter((_, index) => index !== selectedSlot) });
                       setSelectedSlot(Math.max(0, selectedSlot - 1));
@@ -318,7 +359,10 @@ export default function TemplateMaster() {
             slots={draft.slots}
             selected={selectedSlot}
             readOnly={readOnly}
-            onSelect={setSelectedSlot}
+            onSelect={(index) => {
+              setSelectedSlot(index);
+              setRotationText(null);
+            }}
             onChange={(slots) => update({ slots })}
           />
         ) : (

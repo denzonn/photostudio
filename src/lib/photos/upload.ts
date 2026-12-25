@@ -23,14 +23,17 @@ export type StorePhotoResult =
 
 /**
  * Persists a validated JPEG collage for an active event:
- * checks event status -> checks upload quota -> uploads to Storage -> inserts metadata row
- * (with best-effort rollback of the uploaded object if metadata insert fails).
+ * checks event -> already stored? -> event status -> upload quota -> uploads to Storage -> inserts
+ * metadata row. Safe to retry: the slug and paths depend only on the event and the image. If the
+ * insert fails the object stays for the retry to reuse; the daily cleanup removes it otherwise.
+ * `replaces`: slug of the version this collage retakes; it is hidden from the gallery, not removed.
  */
 export async function storePhoto(
   eventId: string,
   bytes: Buffer,
   thumb: Buffer | null,
   scope: DataScope,
+  replaces: string | null = null,
 ): Promise<StorePhotoResult> {
   try {
     const supabase = createSupabaseAdminClient();
@@ -48,6 +51,32 @@ export async function storePhoto(
     if (!event) {
       return { ok: false, status: 409, error: "Event tidak ditemukan. Pilih event lagi di setup." };
     }
+
+    const slug = createPhotoSlug(event.id, bytes);
+    const findStored = () =>
+      supabase.from("photos").select("expires_at").eq("slug", slug).maybeSingle();
+
+    const hideReplaced = async () => {
+      if (!replaces || replaces === slug) return;
+      const { error } = await supabase
+        .from("photos")
+        .update({ status: "deleted" })
+        .eq("event_id", event.id)
+        .eq("slug", replaces);
+      if (error) console.error("Hiding the replaced photo failed:", error.message);
+    };
+
+    // Before the status/quota checks: a photo that is already saved must not answer "closed" or "full".
+    const { data: stored, error: storedError } = await findStored();
+    if (storedError) {
+      console.error("Photo upload lookup failed:", storedError.message);
+      return { ok: false, status: 503, error: "API foto sedang tidak tersedia." };
+    }
+    if (stored) {
+      await hideReplaced();
+      return { ok: true, slug, expiresAt: stored.expires_at };
+    }
+
     if (!event.is_active) {
       return { ok: false, status: 409, error: "Event sudah ditutup. Pilih event lain di setup." };
     }
@@ -68,14 +97,13 @@ export async function storePhoto(
       return { ok: false, status: 503, error: "API acara sedang tidak tersedia." };
     }
 
-    const slug = createPhotoSlug();
     const storagePath = `${event.id}/${slug}.jpg`;
     const { error: uploadError } = await supabase.storage
       .from(PHOTOS_BUCKET)
       .upload(storagePath, bytes, {
         contentType: "image/jpeg",
         cacheControl: "60",
-        upsert: false,
+        upsert: true, // a failed earlier attempt may have left the same file
       });
 
     if (uploadError) {
@@ -89,7 +117,7 @@ export async function storePhoto(
       const path = `${event.id}/${slug}${THUMB_SUFFIX}`;
       const { error: thumbError } = await supabase.storage
         .from(PHOTOS_BUCKET)
-        .upload(path, thumb, { contentType: "image/jpeg", cacheControl: "3600", upsert: false });
+        .upload(path, thumb, { contentType: "image/jpeg", cacheControl: "3600", upsert: true });
       if (thumbError) console.error("Thumbnail upload failed:", thumbError.message);
       else thumbPath = path;
     }
@@ -110,15 +138,17 @@ export async function storePhoto(
     });
 
     if (insertError) {
+      // The row may exist anyway: a parallel attempt won, or only the DB response was lost.
+      const { data: saved } = await findStored();
+      if (saved) {
+        await hideReplaced();
+        return { ok: true, slug, expiresAt: saved.expires_at };
+      }
       console.error("Photo metadata insert failed:", insertError.message);
-      // Roll back the object; the daily cleanup job also removes any orphan this misses.
-      const { error: cleanupError } = await supabase.storage
-        .from(PHOTOS_BUCKET)
-        .remove(thumbPath ? [storagePath, thumbPath] : [storagePath]);
-      if (cleanupError) console.error("Orphaned photo cleanup failed:", cleanupError.message);
       return { ok: false, status: 502, error: "Kolase belum dapat disimpan online." };
     }
 
+    await hideReplaced();
     return { ok: true, slug, expiresAt: expiresAt.toISOString() };
   } catch (error) {
     console.error("Photo upload failed:", error instanceof Error ? error.message : "Unknown error");

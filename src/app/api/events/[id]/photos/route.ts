@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { adminScope, getAdminSession, requireAdmin } from "@/lib/auth/session";
+import { adminScope, getAdminSession, requireAdmin, sessionUnavailable, type AdminSession } from "@/lib/auth/session";
 import { deleteEventPhotos, getGalleryPage } from "@/lib/events/store";
 import { jsonError } from "@/lib/http/responses";
 
@@ -7,11 +7,16 @@ type Context = { params: Promise<{ id: string }> };
 const NO_STORE = { "Cache-Control": "no-store" };
 
 /**
- * GET /api/events/[id]/photos?before=<ISO> (admin): same pages as the public gallery, by event id.
+ * GET /api/events/[id]/photos?before=<nextCursor> (admin): same pages as the public gallery, by event id.
  * No same-origin check: browsers omit `Origin` on same-origin GETs (the cookie is SameSite=strict).
  */
 export async function GET(request: Request, context: Context) {
-  const session = await getAdminSession(request);
+  let session: AdminSession | null;
+  try {
+    session = await getAdminSession(request);
+  } catch (error) {
+    return sessionUnavailable(error);
+  }
   if (!session) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
   const before = new URL(request.url).searchParams.get("before");
   const result = await getGalleryPage({ eventId: (await context.params).id, scope: adminScope(session) }, before);

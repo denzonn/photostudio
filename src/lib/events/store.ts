@@ -30,6 +30,8 @@ interface EventRow {
 const COLUMNS = "id,name,template_id,is_active,retention_days,gallery_code,owner_id";
 const ADMIN_COLUMNS = `${COLUMNS},photos(count),admins(name)`;
 const GALLERY_PAGE_SIZE = 48;
+/** `<created_at>_<slug>`; a bare timestamp (cursor of an already open page) still works. */
+const CURSOR_PATTERN = /^(\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2}))(?:_([0-9A-Za-z]{22}))?$/;
 const THUMB_URL_SECONDS = 60 * 60;
 const UNAVAILABLE = { ok: false, status: 503, error: "API acara sedang tidak tersedia." } as const;
 
@@ -135,9 +137,21 @@ export async function isTemplateInUse(templateId: string): Promise<boolean> {
   const { count, error } = await supabase
     .from("events")
     .select("id", { count: "exact", head: true })
-    .eq("template_id", templateId);
+    .eq("template_id", templateId.toLowerCase());
   if (error) throw new Error(error.message);
   return (count ?? 0) > 0;
+}
+
+/** True when this event (inside `scope`) already has this template. */
+export async function eventUsesTemplate(id: string, templateId: string, scope: DataScope): Promise<boolean> {
+  if (!UUID_PATTERN.test(id)) return false;
+  const supabase = createSupabaseAdminClient();
+  const { data, error } = await withScope(
+    supabase.from("events").select("id").eq("id", id).eq("template_id", templateId),
+    scope,
+  ).maybeSingle();
+  if (error) throw new Error(error.message);
+  return Boolean(data);
 }
 
 export type GalleryResult =
@@ -174,13 +188,21 @@ export async function getGalleryPage(
       .eq("status", "ready")
       .gt("expires_at", new Date().toISOString())
       .order("created_at", { ascending: false })
+      .order("slug", { ascending: false })
       .limit(GALLERY_PAGE_SIZE + 1);
-    if (before && !Number.isNaN(Date.parse(before))) query = query.lt("created_at", before);
+    const [, time, slug] = CURSOR_PATTERN.exec(before ?? "") ?? [];
+    if (time && !Number.isNaN(Date.parse(time))) {
+      // Slug breaks ties, so photos saved in the same millisecond are not skipped at a page boundary.
+      query = slug
+        ? query.lte("created_at", time).or(`created_at.lt."${time}",slug.lt.${slug}`)
+        : query.lt("created_at", time);
+    }
 
     const { data: rows, error: photosError } = await query;
     if (photosError) throw new Error(photosError.message);
 
     const pageRows = rows.slice(0, GALLERY_PAGE_SIZE);
+    const last = pageRows[pageRows.length - 1];
     const paths = pageRows.map((row) => row.thumb_path || row.storage_path);
     const signed = paths.length
       ? await supabase.storage.from(PHOTOS_BUCKET).createSignedUrls(paths, THUMB_URL_SECONDS)
@@ -197,7 +219,7 @@ export async function getGalleryPage(
       page: {
         eventName: event.name,
         photos,
-        nextCursor: rows.length > GALLERY_PAGE_SIZE ? pageRows[pageRows.length - 1].created_at : null,
+        nextCursor: rows.length > GALLERY_PAGE_SIZE ? `${last.created_at}_${last.slug}` : null,
       },
     };
   } catch (error) {

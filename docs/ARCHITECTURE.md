@@ -62,7 +62,7 @@ File server-only memakai `import "server-only"` agar build gagal jika terbawa ke
 | `features/gallery/` | Halaman galeri tamu `/g/[code]`: grid thumbnail, lihat & unduh. |
 | `lib/templates/store.ts` | CRUD template di tabel `templates` + bucket publik `templates`. |
 | `features/master/` | Halaman `/master`: upload frame, editor kotak foto (pointer events). |
-| `lib/photos/upload.ts` | Menyimpan kolase ke Storage + baris metadata (termasuk rollback jika insert gagal). |
+| `lib/photos/upload.ts` | Menyimpan kolase ke Storage + baris metadata (aman diulang: slug dihitung dari event + isi gambar, jadi retry tidak membuat duplikat). |
 | `lib/photos/cleanup.ts` | Menghapus foto kedaluwarsa dan objek yatim dalam batch aman. |
 | `lib/photos/access.ts` | Satu-satunya tempat yang memutuskan apakah slug boleh dilihat/diunduh dan membuat signed URL. |
 | `lib/photos/quota.ts` | Rate limit (20 upload/menit) dan batas `max_photos`, dihitung di Postgres. |
@@ -89,7 +89,7 @@ sequenceDiagram
   A->>S: upload {event}/{slug}.jpg
   A->>D: insert photos (status ready, expires_at)
   alt insert gagal
-    A->>S: hapus objek (rollback)
+    Note over A,S: file dibiarkan; dipakai lagi oleh retry atau dihapus cleanup
   end
   A-->>B: 201 {sharePath, viewPath, expiresAt}
   B->>B: QR = origin + /p/slug
@@ -107,7 +107,7 @@ sequenceDiagram
 | Ancaman | Mitigasi |
 | --- | --- |
 | Upload massal oleh pihak luar | Cek `Origin`, sesi kiosk (PIN), rate limit 20/menit, `max_photos`, validasi MIME + magic bytes + ukuran |
-| Brute force PIN | Throttle 5 gagal/10 menit per IP (per instance) + scrypt |
+| Brute force PIN | Throttle 5 gagal/10 menit per klien, 50 per pengunjung di belakang CDN, 300 per IP proxy terakhir (per instance) + scrypt |
 | Menebak URL foto | Slug acak 22 karakter, bucket private, signed URL singkat |
 | Kebocoran kunci | Service-role hanya di server (`server-only`); `.env*` di-ignore git |
 | Endpoint cron dipanggil publik | Wajib `Authorization: Bearer $CRON_SECRET` |

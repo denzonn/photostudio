@@ -19,11 +19,11 @@ const SESSION_ENDED = "Sesi kiosk berakhir. Masukkan PIN lagi.";
  */
 export async function GET(request: Request) {
   await connection();
-  const kiosk = await getKioskOwner(request);
-  if (!kiosk) return jsonError(SESSION_ENDED, 401, NO_STORE);
-  const owner = ownerKey(kiosk.ownerId);
   const id = new URL(request.url).searchParams.get("id");
   try {
+    const kiosk = await getKioskOwner(request);
+    if (!kiosk) return jsonError(SESSION_ENDED, 401, NO_STORE);
+    const owner = ownerKey(kiosk.ownerId);
     if (id !== null) {
       if (!UUID_PATTERN.test(id)) return jsonError("Permintaan tidak valid.", 400, NO_STORE);
       return NextResponse.json({ answer: await getAnswer(owner, id) }, { headers: NO_STORE });
@@ -49,11 +49,11 @@ const isSdp = (value: unknown): value is string =>
 
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
-  const kiosk = await getKioskOwner(request);
-  if (!kiosk) return jsonError(SESSION_ENDED, 401);
-  const body = await readBody(request);
-  if (!body || !isSdp(body.offer)) return jsonError("Permintaan tidak valid.", 400);
   try {
+    const kiosk = await getKioskOwner(request);
+    if (!kiosk) return jsonError(SESSION_ENDED, 401);
+    const body = await readBody(request);
+    if (!body || !isSdp(body.offer)) return jsonError("Permintaan tidak valid.", 400);
     return NextResponse.json({ id: await postOffer(ownerKey(kiosk.ownerId), body.offer) }, { status: 201 });
   } catch (error) {
     console.error("Display offer failed:", error instanceof Error ? error.message : "Unknown error");
@@ -63,13 +63,13 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
-  const kiosk = await getKioskOwner(request);
-  if (!kiosk) return jsonError(SESSION_ENDED, 401);
-  const body = await readBody(request);
-  if (!body || typeof body.id !== "string" || !UUID_PATTERN.test(body.id) || !isSdp(body.answer)) {
-    return jsonError("Permintaan tidak valid.", 400);
-  }
   try {
+    const kiosk = await getKioskOwner(request);
+    if (!kiosk) return jsonError(SESSION_ENDED, 401);
+    const body = await readBody(request);
+    if (!body || typeof body.id !== "string" || !UUID_PATTERN.test(body.id) || !isSdp(body.answer)) {
+      return jsonError("Permintaan tidak valid.", 400);
+    }
     const ok = await postAnswer(ownerKey(kiosk.ownerId), body.id, body.answer);
     return ok ? NextResponse.json({ ok: true }) : jsonError("Layar tamu tidak ditemukan.", 404);
   } catch (error) {

@@ -32,9 +32,9 @@ async function status(session: AdminSession) {
  * No same-origin check: browsers omit `Origin` on same-origin GETs (the cookie is SameSite=strict).
  */
 export async function GET(request: Request) {
-  const session = await getAdminSession(request);
-  if (!session) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
   try {
+    const session = await getAdminSession(request);
+    if (!session) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401);
     return NextResponse.json(await status(session), { headers: NO_STORE });
   } catch {
     return jsonError("Status PIN tidak dapat dimuat.", 503, NO_STORE);
@@ -51,7 +51,6 @@ export async function PUT(request: Request) {
   const auth = await requireAdmin(request);
   if (auth.denied) return auth.denied;
   const { session } = auth;
-  if (isThrottled(request, "admin")) return jsonError(THROTTLED_MESSAGE, 429);
 
   let body: Record<string, unknown>;
   try {
@@ -77,6 +76,7 @@ export async function PUT(request: Request) {
 
   try {
     const config = await getPinConfig();
+    if (isThrottled(request, "admin")) return jsonError(THROTTLED_MESSAGE, 429);
     if (adminPin !== undefined) {
       if (typeof body.currentAdminPin !== "string" || !verifyPin(body.currentAdminPin, config.adminPinHash)) {
         recordPinFailure(request, "admin");
@@ -84,10 +84,11 @@ export async function PUT(request: Request) {
       }
     }
     const exceptId = session.ownerId; // null = main admin
-    if (
+    const taken =
       (kioskPin !== undefined && (await isPinInUse(kioskPin as string, "kiosk", exceptId))) ||
-      (adminPin !== undefined && (await isPinInUse(adminPin as string, "admin", exceptId)))
-    ) {
+      (adminPin !== undefined && (await isPinInUse(adminPin as string, "admin", exceptId)));
+    if (isThrottled(request, "admin")) return jsonError(THROTTLED_MESSAGE, 429);
+    if (taken) {
       recordPinFailure(request, "admin");
       return jsonError(PIN_TAKEN_MESSAGE, 409);
     }

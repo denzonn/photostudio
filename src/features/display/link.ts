@@ -41,7 +41,9 @@ export function createDisplayLink(onPeersChange: (count: number) => void) {
   }
 
   async function syncPhotos(peer: Peer) {
-    const wanted = await Promise.all(photos.map((photo) => (photo ? thumb(photo) : null)));
+    const current = photos;
+    const wanted = await Promise.all(current.map((photo) => (photo ? thumb(photo) : null)));
+    if (current !== photos) return; // changed meanwhile (retake, next session): that publish syncs the new ones
     wanted.forEach((dataUrl, index) => {
       if (peer.sentPhotos[index] === dataUrl || peer.channel?.readyState !== "open") return;
       peer.sentPhotos[index] = dataUrl;
@@ -84,6 +86,7 @@ export function createDisplayLink(onPeersChange: (count: number) => void) {
       }
       await pc.setLocalDescription(await pc.createAnswer());
       await iceGathered(pc);
+      if (peers.get(id) !== peer) return; // dropped meanwhile: do not answer with a closed connection
       const response = await fetch("/api/display", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -92,6 +95,7 @@ export function createDisplayLink(onPeersChange: (count: number) => void) {
       if (!response.ok) throw new Error("answer rejected");
     } catch {
       drop(id);
+      handled.delete(id); // still unanswered on the server: try again on the next poll
     }
   }
 
@@ -101,6 +105,7 @@ export function createDisplayLink(onPeersChange: (count: number) => void) {
       const response = await fetch("/api/display", { cache: "no-store" });
       if (response.ok) {
         const body: { offers?: { id: string; offer: string }[] } = await response.json();
+        if (stopped) return; // left /capture meanwhile: a peer opened now would never be closed
         for (const { id, offer } of body.offers ?? []) {
           if (handled.has(id)) continue;
           handled.add(id);
@@ -124,6 +129,8 @@ export function createDisplayLink(onPeersChange: (count: number) => void) {
     publish(nextState: DisplayState, nextPhotos: (string | null)[]) {
       state = nextState;
       photos = nextPhotos;
+      // Keys are full-size photos: keep only the current session's, or a day of sessions fills the memory.
+      for (const dataUrl of thumbs.keys()) if (!photos.includes(dataUrl)) thumbs.delete(dataUrl);
       for (const peer of peers.values()) syncPeer(peer);
     },
     stop() {

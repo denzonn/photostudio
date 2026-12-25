@@ -6,7 +6,10 @@ import type { GalleryPage, GalleryPhoto } from "@/lib/events/model";
 
 async function loadPage(code: string, before: string | null): Promise<GalleryPage> {
   const query = before ? `?before=${encodeURIComponent(before)}` : "";
-  const response = await fetch(`/api/gallery/${encodeURIComponent(code)}${query}`, { cache: "no-store" });
+  const response = await fetch(`/api/gallery/${encodeURIComponent(code)}${query}`, { cache: "no-store" })
+    .catch(() => {
+      throw new Error("Galeri tidak dapat dimuat. Periksa koneksi internet.");
+    });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || "Galeri tidak dapat dimuat.");
   return body as GalleryPage;
@@ -45,6 +48,7 @@ export default function EventGallery() {
   async function loadMore() {
     if (!cursor || state === "more") return;
     setState("more");
+    setError("");
     try {
       const page = await loadPage(code, cursor);
       setPhotos((current) => [...current, ...page.photos]);
@@ -60,7 +64,7 @@ export default function EventGallery() {
     <main className="gallery-shell">
       <header className="gallery-header">
         <p className="section-kicker">GALERI FOTO</p>
-        <h1 className="setup-title gallery-title">{eventName || "Memuat galeri…"}</h1>
+        <h1 className="setup-title gallery-title">{eventName || (state === "error" ? "Galeri foto" : "Memuat galeri…")}</h1>
         {state !== "loading" && state !== "error" && (
           <p className="setup-intro">
             {photos.length === 0
@@ -77,7 +81,16 @@ export default function EventGallery() {
           <li key={photo.slug}>
             <button type="button" className="gallery-item" onClick={() => setOpen(photo)}>
               {/* eslint-disable-next-line @next/next/no-img-element -- short-lived signed Storage URL */}
-              <img src={photo.thumbUrl} alt="Foto acara" loading="lazy" />
+              <img
+                src={photo.thumbUrl}
+                alt="Foto acara"
+                loading="lazy"
+                onError={({ currentTarget: image }) => {
+                  // Page open longer than the signed URL lives: /p/<slug> mints a fresh one (full-size collage).
+                  const fresh = `/p/${photo.slug}`;
+                  if (image.getAttribute("src") !== fresh) image.src = fresh;
+                }}
+              />
             </button>
           </li>
         ))}

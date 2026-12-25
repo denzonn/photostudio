@@ -48,8 +48,8 @@ export function parseRetentionDays(value: unknown): number | null {
   return typeof days === "number" && Number.isInteger(days) && days >= 1 && days <= 30 ? days : null;
 }
 
-/** Template ids are the built-in id or a template row UUID. */
+/** Template ids are the built-in id or a template row UUID (lowercased: `events.template_id` is compared as text). */
 export function parseTemplateId(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  return value === BUILTIN_TEMPLATE.id || UUID_PATTERN.test(value) ? value : null;
+  return value === BUILTIN_TEMPLATE.id || UUID_PATTERN.test(value) ? value.toLowerCase() : null;
 }

@@ -16,10 +16,10 @@ const NO_STORE = { "Cache-Control": "no-store" };
 /** GET /api/admins (main admin): photobooth admin accounts. */
 export async function GET(request: Request) {
   await connection();
-  const session = await getAdminSession(request);
-  if (!session) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401, NO_STORE);
-  if (!session.isSuper) return jsonError("Hanya admin utama yang bisa melakukan ini.", 403, NO_STORE);
   try {
+    const session = await getAdminSession(request);
+    if (!session) return jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401, NO_STORE);
+    if (!session.isSuper) return jsonError("Hanya admin utama yang bisa melakukan ini.", 403, NO_STORE);
     return NextResponse.json({ admins: await listAccounts() }, { headers: NO_STORE });
   } catch (error) {
     console.error("Admin list failed:", error instanceof Error ? error.message : "Unknown error");

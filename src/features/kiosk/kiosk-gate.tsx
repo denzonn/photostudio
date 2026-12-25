@@ -2,6 +2,9 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
+const RETRY_MS = 5000;
+const CHECK_FAILED = "Tidak dapat memeriksa sesi. Periksa koneksi internet.";
+
 /**
  * PIN gate. Default: the kiosk gate for `/setup` and `/capture` (the PIN decides whose events
  * the kiosk shows). With `endpoint="/api/admin/session"` it guards `/master`.
@@ -24,19 +27,32 @@ export default function KioskGate({
 
   useEffect(() => {
     let cancelled = false;
-    fetch(endpoint, { cache: "no-store" })
-      .then((response) => response.json())
-      .then((result: { authenticated?: boolean }) => {
-        if (!cancelled) setState(result.authenticated ? "open" : "locked");
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setState("locked");
-          setMessage("Tidak dapat memeriksa sesi. Periksa koneksi internet.");
-        }
-      });
+    let retryTimer = 0;
+    // A failed check says nothing about the session: an open gate stays open (the API still checks
+    // every request), a closed one offers the PIN and keeps checking (nobody may be at /display).
+    const check = (isRetry: boolean) => {
+      fetch(endpoint, { cache: "no-store" })
+        .then((response) => {
+          if (!response.ok) throw new Error("session check failed");
+          return response.json();
+        })
+        .then((result: { authenticated?: boolean }) => {
+          if (cancelled) return;
+          if (result.authenticated) setState("open");
+          else if (!isRetry) setState("locked"); // on a retry: already locked, or just opened by PIN
+          setMessage((current) => (current === CHECK_FAILED ? "" : current)); // keep a PIN error
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setState((current) => (current === "open" ? current : "locked"));
+          if (!isRetry) setMessage(CHECK_FAILED);
+          retryTimer = window.setTimeout(() => check(true), RETRY_MS);
+        });
+    };
+    check(false);
     return () => {
       cancelled = true;
+      window.clearTimeout(retryTimer);
     };
   }, [endpoint]);
 

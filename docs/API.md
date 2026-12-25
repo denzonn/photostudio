@@ -22,7 +22,7 @@ Endpoint yang mengubah data (`POST`) mewajibkan header `Origin` sama dengan `Hos
 | `GET /api/admins` | sesi admin utama | Daftar admin photobooth (nama, aktif, PIN kiosk sudah ada, jumlah event) |
 | `POST /api/admins` | same-origin + admin utama | `{ name, pin }` buat akun |
 | `PATCH /api/admins/[id]` | same-origin + admin utama | `{ name?, pin?, isActive? }`; PIN baru / nonaktif = akun itu langsung keluar |
-| `GET /api/events` | sesi admin atau kiosk | Admin: eventnya sendiri (admin utama: semua) + kode galeri, jumlah foto, `ownerName`. Kiosk: event milik pemilik PIN kiosk |
+| `GET /api/events` | sesi admin atau kiosk | Admin: eventnya sendiri (admin utama: semua) + kode galeri, jumlah foto, `ownerName`. Kiosk atau `?for=kiosk`: event milik pemilik PIN kiosk |
 | `POST /api/events` | same-origin + sesi admin | Buat event `{ name, templateId, retentionDays }` |
 | `PATCH /api/events/[id]` | same-origin + sesi admin | Ubah `name`, `templateId`, `isActive`, `retentionDays` |
 | `GET /api/events/[id]/photos?before=` | sesi admin | Foto event (sama seperti galeri), untuk dikelola di `/master` |
@@ -30,7 +30,7 @@ Endpoint yang mengubah data (`POST`) mewajibkan header `Origin` sama dengan `Hos
 | `GET /api/display` | sesi kiosk | `/capture`: layar tamu milik pemilik PIN kiosk yang sama yang menunggu tersambung. `?id=`: jawaban untuk layar tamu |
 | `POST /api/display` | same-origin + sesi kiosk | `/display` mengirim offer WebRTC (SDP) |
 | `PUT /api/display` | same-origin + sesi kiosk | `/capture` menjawab `{ id, answer }`. Video lewat langsung antar perangkat, bukan lewat server |
-| `GET /api/gallery/[code]?before=` | – (kode = rahasia) | Satu halaman (48) foto event, terbaru dulu, thumbnail signed URL 1 jam |
+| `GET /api/gallery/[code]?before=<nextCursor>` | – (kode = rahasia) | Satu halaman (48) foto event, terbaru dulu, thumbnail signed URL 1 jam |
 | `GET /g/[code]` | – | Halaman galeri untuk tamu (noindex) |
 | `GET /api/templates` | – | Bawaan dulu, lalu hasil upload. Dengan sesi admin: hanya yang boleh dipakai admin itu. `?for=kiosk`: semua |
 | `POST /api/templates` | same-origin + sesi admin | Upload template baru (multipart) |
@@ -60,7 +60,8 @@ Body: `{ "pin": "1234" }`. Sukses `200 {"authenticated":true}` + cookie `kiosk_s
 
 `multipart/form-data` dengan field `image` (JPEG ≤ 1.048.576 byte), `eventId` (UUID event yang dipilih
 di `/setup`; tanpa field ini dipakai `NEXT_PUBLIC_EVENT_ID`), dan opsional `thumb` (JPEG kecil untuk galeri,
-disimpan sebagai `<event>/<slug>_thumb.jpg`). Event tidak ditemukan / ditutup → `409`.
+disimpan sebagai `<event>/<slug>_thumb.jpg`). Event tidak ditemukan / ditutup → `409`. Opsional `replaces` (slug versi sebelumnya saat tamu
+mengulang foto): versi itu disembunyikan dari galeri, tetapi QR-nya tetap berlaku sampai kedaluwarsa.
 
 `201`:
 

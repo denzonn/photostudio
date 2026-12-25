@@ -55,7 +55,8 @@ export async function getPhotoAccess(slug: string, options: AccessOptions): Prom
       return { status: "unavailable" };
     }
     if (!photo) return { status: "not_found" };
-    if (photo.status !== "ready" || Date.parse(photo.expires_at) <= Date.now()) {
+    // "deleted" = replaced by a retake: hidden from the gallery, but an already scanned QR keeps working.
+    if (!["ready", "deleted"].includes(photo.status) || Date.parse(photo.expires_at) <= Date.now()) {
       return { status: "expired" };
     }
 

@@ -1987,8 +1987,6 @@ h1 em {
 
 .guest-collage {
   position: relative;
-  height: 90vh;
-  max-width: 55vw;
   overflow: hidden;
   background: #eee7db;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
@@ -2023,7 +2021,11 @@ h1 em {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .guest-flash,
+  /* Without its fade-out the flash would stay a white sheet over the whole screen. */
+  .guest-flash {
+    display: none;
+  }
+
   .guest-countdown {
     animation: none;
   }

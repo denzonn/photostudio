@@ -1,12 +1,18 @@
-import { randomBytes } from "node:crypto";
+import { createHmac } from "node:crypto";
 
-/** Creates an unguessable 22-char alphanumeric slug (~131 bits of entropy). */
-export function createPhotoSlug() {
-  let slug = "";
-  while (slug.length < 22) {
-    slug += randomBytes(32).toString("base64").replace(/[^a-zA-Z0-9]/g, "");
-  }
-  return slug.slice(0, 22);
+/**
+ * Unguessable 22-char alphanumeric slug (~131 bits). Keyed hash of event + image, so a client retry
+ * of the same collage (e.g. the response was lost) gets the same slug instead of a duplicate photo.
+ */
+export function createPhotoSlug(eventId: string, bytes: Uint8Array) {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret) throw new Error("SESSION_SECRET is not configured.");
+  return createHmac("sha512", secret)
+    .update(`photo.${eventId}.`)
+    .update(bytes)
+    .digest("base64")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .slice(0, 22);
 }
 
 /** True when the buffer starts with the JPEG magic bytes (FF D8 FF). */

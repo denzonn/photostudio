@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { getKioskOwner } from "@/lib/auth/session";
+import { getKioskOwner, sessionUnavailable } from "@/lib/auth/session";
 import { getEventId } from "@/lib/config/event";
 import { UUID_PATTERN } from "@/lib/events/model";
 import { jsonError } from "@/lib/http/responses";
 import { isSameOrigin } from "@/lib/http/same-origin";
-import { MAX_PHOTO_BYTES } from "@/lib/photos/constants";
+import { MAX_PHOTO_BYTES, PHOTO_SLUG_PATTERN } from "@/lib/photos/constants";
 import { hasJpegSignature } from "@/lib/photos/identity";
 import { storePhoto } from "@/lib/photos/upload";
 
@@ -17,7 +17,12 @@ export const maxDuration = 30;
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) return jsonError("Permintaan tidak diizinkan.", 403);
 
-  const kiosk = await getKioskOwner(request);
+  let kiosk: Awaited<ReturnType<typeof getKioskOwner>>;
+  try {
+    kiosk = await getKioskOwner(request);
+  } catch (error) {
+    return sessionUnavailable(error);
+  }
   if (!kiosk) {
     return jsonError("Sesi kiosk berakhir. Muat ulang halaman dan masukkan PIN.", 401);
   }
@@ -65,7 +70,13 @@ export async function POST(request: Request) {
     if (!hasJpegSignature(thumb)) return jsonError("Thumbnail tidak valid.", 400);
   }
 
-  const result = await storePhoto(eventId, bytes, thumb, kiosk);
+  // Set when the guest retook a shot after the first version was already uploaded.
+  const replaces = formData.get("replaces");
+  if (replaces !== null && (typeof replaces !== "string" || !PHOTO_SLUG_PATTERN.test(replaces))) {
+    return jsonError("Foto yang diganti tidak valid.", 400);
+  }
+
+  const result = await storePhoto(eventId, bytes, thumb, kiosk, replaces);
   if (!result.ok) {
     const headers = result.retryAfterSeconds
       ? { "Retry-After": String(result.retryAfterSeconds) }

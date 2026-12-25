@@ -9,12 +9,14 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 /**
  * GET /api/events: with an admin session, that admin's events (main admin: all) with gallery codes
- * and photo counts; with a kiosk session, the kiosk owner's events.
+ * and photo counts; with a kiosk session, the kiosk owner's events. `?for=kiosk` ignores the admin
+ * session: a browser logged in to both must only offer events its kiosk may upload to.
  */
 export async function GET(request: Request) {
   await connection();
   try {
-    const admin = await getAdminSession(request);
+    const forKiosk = new URL(request.url).searchParams.get("for") === "kiosk";
+    const admin = forKiosk ? null : await getAdminSession(request);
     const kiosk = admin ? undefined : await getKioskOwner(request);
     if (!admin && !kiosk) return jsonError("Sesi berakhir. Masukkan PIN lagi.", 401, NO_STORE);
     const events = admin ? await listAdminEvents(adminScope(admin)) : await listKioskEvents(kiosk!);

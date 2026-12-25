@@ -25,6 +25,7 @@ export interface SessionKind {
 export const KIOSK_SESSION: SessionKind = { scope: "kiosk", cookie: "kiosk_session", seconds: 12 * 60 * 60 };
 export const ADMIN_SESSION: SessionKind = { scope: "admin", cookie: "admin_session", seconds: 2 * 60 * 60 };
 
+const NO_STORE = { "Cache-Control": "no-store" };
 const SUPER = "super";
 const OWNER_PATTERN = /^(super|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
@@ -88,19 +89,16 @@ async function ownerPin(kind: SessionKind, owner: string): Promise<{ pinHash: st
   return account && pinHash ? { pinHash, name: account.name } : null;
 }
 
-/** Verified owner of the request's session cookie, or null. */
+/**
+ * Verified owner of the request's session cookie, or null. Throws when the owner cannot be looked up
+ * (DB down): that is a retryable 5xx, not an ended session.
+ */
 async function sessionOwner(request: Request, kind: SessionKind) {
   const secret = sessionSecret();
   const token = readToken(request, kind);
   if (!secret || !token) return null;
 
-  let pin: Awaited<ReturnType<typeof ownerPin>>;
-  try {
-    pin = await ownerPin(kind, token.owner);
-  } catch (error) {
-    console.error("Session owner lookup failed:", error instanceof Error ? error.message : "Unknown error");
-    return null;
-  }
+  const pin = await ownerPin(kind, token.owner);
   if (!pin) return null;
 
   const expected = Buffer.from(sign(kind, token.owner, pin.pinHash, token.expiresAt, secret), "hex");
@@ -123,12 +121,23 @@ export async function getKioskOwner(request: Request): Promise<{ ownerId: string
   return { ownerId: owner.owner === SUPER ? null : owner.owner };
 }
 
+/** 503 for a session that could not be checked. */
+export function sessionUnavailable(error: unknown) {
+  console.error("Session owner lookup failed:", error instanceof Error ? error.message : "Unknown error");
+  return jsonError("Sesi tidak dapat diperiksa. Coba lagi.", 503, NO_STORE);
+}
+
 /** Guard for admin mutations: same-origin + valid admin session. */
 export async function requireAdmin(
   request: Request,
 ): Promise<{ session: AdminSession; denied?: undefined } | { denied: Response; session?: undefined }> {
   if (!isSameOrigin(request)) return { denied: jsonError("Permintaan tidak diizinkan.", 403) };
-  const session = await getAdminSession(request);
+  let session: AdminSession | null;
+  try {
+    session = await getAdminSession(request);
+  } catch (error) {
+    return { denied: sessionUnavailable(error) };
+  }
   if (!session) return { denied: jsonError("Sesi admin berakhir. Masukkan PIN lagi.", 401) };
   return { session };
 }
@@ -167,23 +176,48 @@ export function clearSessionCookie(response: NextResponse, kind: SessionKind) {
 // ---- Brute-force throttle ------------------------------------------------------------------
 
 const MAX_FAILURES = 5;
+const MAX_VISITOR_FAILURES = 50;
+const MAX_PEER_FAILURES = 300;
 const WINDOW_MS = 10 * 60 * 1000;
-const NO_STORE = { "Cache-Control": "no-store" };
 
 // Best-effort per-instance throttle (per scope + IP); scrypt cost also slows brute force.
 const failures = new Map<string, { count: number; resetAt: number }>();
 
-const throttleKey = (request: Request, scope: string) =>
-  `${scope}:${request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown"}`;
+/**
+ * `client` is the whole X-Forwarded-For chain; a caller can vary it by sending the header itself.
+ * `visitor` is the hop before the last: the real visitor when a CDN (Hostinger's hcdn) is in front.
+ * `peer` is the last hop, which cannot be forged. It may be a CDN address shared by many visitors,
+ * hence the high limit. Only `client` is reset by a successful login.
+ */
+function throttleKeys(request: Request, scope: string) {
+  const chain = request.headers.get("x-forwarded-for")?.trim() || "unknown";
+  const hops = chain.split(",").map((hop) => hop.trim());
+  return {
+    client: `${scope}:client:${chain}`,
+    ...(hops.length > 1 ? { visitor: `${scope}:visitor:${hops.at(-2)}` } : {}),
+    peer: `${scope}:peer:${hops.at(-1)}`,
+  };
+}
 
-/** True when this IP already failed too often in this scope. */
+/**
+ * True when this IP already failed too often in this scope. Check it again after the PIN lookup,
+ * before answering: parallel requests all pass a check made only at the start.
+ */
 export function isThrottled(request: Request, scope: SessionKind["scope"]) {
   const now = Date.now();
   if (failures.size >= 100) {
     for (const [key, entry] of failures) if (entry.resetAt <= now) failures.delete(key);
   }
-  const record = failures.get(throttleKey(request, scope));
-  return Boolean(record && record.resetAt > now && record.count >= MAX_FAILURES);
+  const reached = (key: string, max: number) => {
+    const record = failures.get(key);
+    return Boolean(record && record.resetAt > now && record.count >= max);
+  };
+  const { client, visitor, peer } = throttleKeys(request, scope);
+  return (
+    reached(client, MAX_FAILURES) ||
+    (visitor !== undefined && reached(visitor, MAX_VISITOR_FAILURES)) ||
+    reached(peer, MAX_PEER_FAILURES)
+  );
 }
 
 /**
@@ -191,12 +225,13 @@ export function isThrottled(request: Request, scope: SessionKind["scope"]) {
  * (otherwise that message would be a faster way to guess someone else's PIN than the login screen).
  */
 export function recordPinFailure(request: Request, scope: SessionKind["scope"]) {
-  const key = throttleKey(request, scope);
   const now = Date.now();
-  const record = failures.get(key);
-  const current = record && record.resetAt > now ? record : { count: 0, resetAt: now + WINDOW_MS };
-  current.count += 1;
-  failures.set(key, current);
+  for (const key of Object.values(throttleKeys(request, scope))) {
+    const record = failures.get(key);
+    const current = record && record.resetAt > now ? record : { count: 0, resetAt: now + WINDOW_MS };
+    current.count += 1;
+    failures.set(key, current);
+  }
 }
 
 /**
@@ -234,7 +269,12 @@ export async function handlePinLogin(request: Request, kind: SessionKind) {
   if (!sessionSecret()) {
     return jsonError(`${area} belum dikonfigurasi: SESSION_SECRET kosong atau kurang dari 32 karakter.`, 503);
   }
-  const config = await getPinConfig();
+  let config: Awaited<ReturnType<typeof getPinConfig>>;
+  try {
+    config = await getPinConfig();
+  } catch {
+    return jsonError(`${area} sedang tidak tersedia. Coba lagi.`, 503);
+  }
   if (kind.scope === "admin" && !config.adminPinHash) {
     return jsonError("Master belum dikonfigurasi: ADMIN_PIN_HASH kosong.", 503);
   }
@@ -255,12 +295,13 @@ export async function handlePinLogin(request: Request, kind: SessionKind) {
     }
   }
 
+  if (isThrottled(request, kind.scope)) return jsonError(THROTTLED_MESSAGE, 429);
   if (!owner) {
     recordPinFailure(request, kind.scope);
     return jsonError("PIN salah.", 401);
   }
 
-  failures.delete(throttleKey(request, kind.scope));
+  failures.delete(throttleKeys(request, kind.scope).client);
   const response = NextResponse.json({ authenticated: true }, { headers: NO_STORE });
   setSessionCookie(response, kind, owner.ownerId, owner.pinHash);
   return response;

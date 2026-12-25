@@ -20,7 +20,14 @@ const text = (body: Record<string, unknown>, key: string) =>
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-async function postImage(url: string, blob: Blob, extra?: { eventId: string; thumb: Blob | null }) {
+interface UploadExtra {
+  eventId: string;
+  thumb: Blob | null;
+  /** Share path of this session's earlier upload, which a retake replaces in the gallery. */
+  replaces: string;
+}
+
+async function postImage(url: string, blob: Blob, extra?: UploadExtra) {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -29,6 +36,8 @@ async function postImage(url: string, blob: Blob, extra?: { eventId: string; thu
     if (extra) {
       formData.append("eventId", extra.eventId);
       if (extra.thumb) formData.append("thumb", extra.thumb, "thumb.jpg");
+      const replaces = SHARE_PATH_PATTERN.exec(extra.replaces)?.[1];
+      if (replaces) formData.append("replaces", replaces);
     }
     const response = await fetch(url, { method: "POST", body: formData, signal: controller.signal });
     return { response, body: await readJson(response) };
@@ -47,7 +56,7 @@ export type UploadResult =
  */
 export async function uploadCollage(
   blob: Blob,
-  extra: { eventId: string; thumb: Blob | null },
+  extra: UploadExtra,
   isCancelled: () => boolean,
 ): Promise<UploadResult | null> {
   let lastError = "Kolase belum tersimpan di server.";
@@ -66,6 +75,11 @@ export async function uploadCollage(
       lastError =
         text(body, "error") ||
         (response.status >= 500 ? "Server sedang sibuk." : "Kolase belum tersimpan di server.");
+      // The server's message says to reload, which would lose the photos (memory only).
+      if (response.status === 401) {
+        lastError =
+          "Sesi kiosk berakhir. Jangan muat ulang halaman ini. Buka /setup di tab baru, masukkan PIN, lalu kembali ke sini dan coba simpan lagi lewat tombol QR.";
+      }
       // Auth, quota and validation errors will not succeed on retry (except 429).
       retryable = response.status >= 500 || response.status === 429;
     } catch {

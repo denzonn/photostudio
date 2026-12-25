@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { listAccounts, NEW_PIN_PATTERN, parseAdminName, updateAccount } from "@/lib/auth/admins";
+import { ADMIN_UUID_PATTERN, listAccounts, NEW_PIN_PATTERN, parseAdminName, updateAccount } from "@/lib/auth/admins";
 import {
   isPinInUse,
   isThrottled,
@@ -17,8 +17,8 @@ import { jsonError } from "@/lib/http/responses";
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireSuperAdmin(request);
   if (auth.denied) return auth.denied;
-  if (isThrottled(request, "admin")) return jsonError(THROTTLED_MESSAGE, 429);
   const { id } = await context.params;
+  if (!ADMIN_UUID_PATTERN.test(id)) return jsonError("Akun tidak ditemukan.", 404);
 
   let body: Record<string, unknown>;
   try {
@@ -47,9 +47,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (Object.keys(changes).length === 0) return jsonError("Tidak ada perubahan.", 400);
 
   try {
-    if (changes.pin && (await isPinInUse(changes.pin, "admin", id))) {
-      recordPinFailure(request, "admin");
-      return jsonError(PIN_TAKEN_MESSAGE, 409);
+    if (changes.pin) {
+      const taken = await isPinInUse(changes.pin, "admin", id);
+      if (isThrottled(request, "admin")) return jsonError(THROTTLED_MESSAGE, 429);
+      if (taken) {
+        recordPinFailure(request, "admin");
+        return jsonError(PIN_TAKEN_MESSAGE, 409);
+      }
     }
     const result = await updateAccount(id, changes);
     if (!result.ok && result.reason === "duplicate") {

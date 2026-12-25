@@ -4,6 +4,7 @@ import { useRef, type PointerEvent } from "react";
 import type { TemplateSlot } from "@/lib/templates/model";
 
 interface Drag {
+  pointerId: number;
   mode: "move" | "resize";
   index: number;
   startX: number;
@@ -41,17 +42,17 @@ export default function SlotEditor({
 
   function begin(event: PointerEvent<HTMLElement>, index: number, mode: Drag["mode"]) {
     onSelect(index);
-    if (readOnly) return;
+    if (readOnly || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
-    dragRef.current = { mode, index, startX: event.clientX, startY: event.clientY, start: slots[index] };
+    dragRef.current = { pointerId: event.pointerId, mode, index, startX: event.clientX, startY: event.clientY, start: slots[index] };
   }
 
   function move(event: PointerEvent<HTMLElement>) {
     const drag = dragRef.current;
     const rect = stageRef.current?.getBoundingClientRect();
-    if (!drag || !rect || rect.width === 0) return;
+    if (!drag || drag.pointerId !== event.pointerId || !rect || rect.width === 0) return;
 
     const { start } = drag;
     let next: TemplateSlot;
@@ -77,8 +78,8 @@ export default function SlotEditor({
     onChange(slots.map((slot, index) => (index === drag.index ? next : slot)));
   }
 
-  function end() {
-    dragRef.current = null;
+  function end(event: PointerEvent<HTMLElement>) {
+    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
   }
 
   return (

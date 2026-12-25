@@ -43,7 +43,8 @@ Membuat string acak: `node -e "console.log(require('crypto').randomBytes(32).toS
 
 1. Import repo GitHub ke Vercel (framework: Next.js; build default).
 2. Isi variabel di atas, lalu deploy.
-3. `vercel.json` menjadwalkan `/api/cron/cleanup` sekali sehari (batas plan Hobby).
+3. `vercel.json` menjadwalkan `/api/cron/cleanup` sekali sehari (batas plan Hobby). Di luar Vercel (mis. Hostinger)
+   server menjalankannya sendiri: 10 menit setelah start, lalu tiap 24 jam (`src/instrumentation.ts`).
 4. Buka `https://<domain>/api/health`, harus `status: "ok"`.
 
 ## 4. Checklist sebelum hari-H
@@ -70,7 +71,7 @@ Membuat string acak: `node -e "console.log(require('crypto').randomBytes(32).toS
 | Upload 429 | > 20 upload/menit | Tunggu; periksa apakah ada trafik tak wajar |
 | QR "belum tersedia" di localhost | Normal bila upload gagal | Lihat pesan error di panel review |
 | Kamera tidak terbuka | Bukan HTTPS/localhost, izin ditolak, kamera dipakai aplikasi lain | Gunakan HTTPS, izinkan kamera, tutup Zoom/OBS |
-| Foto hilang dari QR | `expires_at` terlewati / dihapus cron | Naikkan `events.retention_days` (maks. 30) |
+| Foto hilang dari QR | `expires_at` terlewati / dihapus cron | Naikkan `events.retention_days` (maks. 30); hanya berlaku untuk foto yang diunggah sesudahnya |
 
 Lihat log runtime di Vercel → *Logs*; pesan error server diawali konteks, mis. `Supabase health check failed: ...`.
 

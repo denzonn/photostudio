@@ -23,29 +23,69 @@ import type { ArchiveStatus, BoothStage, BoothStatus, Shot, UploadStatus } from 
 export default function CaptureBoothLoader() {
   const [loaded, setLoaded] = useState<{ event: KioskEvent; template: PhotoTemplate } | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
+  /** The booth holds a finished collage that is not online yet: it must stay mounted. */
+  const unsavedRef = useRef(false);
+  /** Event/template change waiting for that session to end. */
+  const pendingRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     const selectedId = getSelectedEventId();
+    pendingRef.current = null;
+    // Next keeps this page (and `loaded`) alive while /setup is open. If another event was chosen
+    // there and cannot be used, do not go on shooting for the previous one.
+    const fail = (message: string) => {
+      const apply = () => {
+        setErrorMessage(message);
+        setLoaded((current) => (current?.event.id === selectedId ? current : null));
+      };
+      if (unsavedRef.current) pendingRef.current = apply;
+      else apply();
+    };
+    // An unsaved collage can be uploaded to the new event right away, but keeps its own template.
+    const accept = (event: KioskEvent, template: PhotoTemplate) => {
+      const apply = () => setLoaded({ event, template });
+      if (!unsavedRef.current) return apply();
+      pendingRef.current = apply;
+      setLoaded((current) => ({ event, template: current?.template ?? template }));
+    };
     fetchEventsWithTemplates()
       .then(({ events, templates }) => {
         if (cancelled) return;
         const event = events.find((item) => item.id === selectedId);
         const template = templates.find((item) => item.id === event?.templateId);
-        if (!event) setErrorMessage("Event belum dipilih. Pilih event di setup.");
-        else if (!event.isActive) setErrorMessage("Event ini sudah ditutup. Pilih event lain di setup.");
-        else if (!template) setErrorMessage("Template event ini sudah tidak ada. Ganti template event di master.");
-        else setLoaded({ event, template });
+        if (!event) fail("Event belum dipilih. Pilih event di setup.");
+        else if (!event.isActive) fail("Event ini sudah ditutup. Pilih event lain di setup.");
+        else if (!template) fail("Template event ini sudah tidak ada. Ganti template event di master.");
+        else accept(event, template);
       })
       .catch(() => {
-        if (!cancelled) setErrorMessage("Event tidak dapat dimuat. Periksa koneksi internet, lalu coba lagi.");
+        if (!cancelled) fail("Event tidak dapat dimuat. Periksa koneksi internet, lalu coba lagi.");
       });
     return () => {
       cancelled = true;
+      setErrorMessage("");
     };
   }, []);
 
-  if (loaded) return <CaptureBooth eventId={loaded.event.id} template={loaded.template} />;
+  if (loaded) {
+    const { event, template } = loaded;
+    // Another template (or slot count) needs a fresh session; another event keeps the photos.
+    return (
+      <CaptureBooth
+        key={`${template.id}:${template.slots.length}`}
+        eventId={event.id}
+        template={template}
+        onUnsavedChange={(unsaved) => {
+          unsavedRef.current = unsaved;
+        }}
+        onSessionEnd={() => {
+          pendingRef.current?.();
+          pendingRef.current = null;
+        }}
+      />
+    );
+  }
 
   return (
     <main className="capture-shell">
@@ -69,7 +109,12 @@ export default function CaptureBoothLoader() {
  * Async work (upload, archive, QR) is tagged with an incrementing request id kept in a ref.
  * Whenever the session changes (retake, reset) the id is bumped so late responses are ignored.
  */
-function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoTemplate }) {
+function CaptureBooth({ eventId, template, onUnsavedChange, onSessionEnd }: {
+  eventId: string;
+  template: PhotoTemplate;
+  onUnsavedChange: (unsaved: boolean) => void;
+  onSessionEnd: () => void;
+}) {
   const slotCount = template.slots.length;
   const createEmptyShots = (): Shot[] => template.slots.map(() => null);
 
@@ -83,6 +128,8 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
   const archiveRequestRef = useRef(0);
   const photoExpiresAtRef = useRef("");
   const thumbBlobRef = useRef<Blob | null>(null);
+  /** Share path of this session's last saved collage; a retake replaces it in the gallery. */
+  const savedPathRef = useRef("");
   const displayLinkRef = useRef<DisplayLink | null>(null);
 
   const [status, setStatus] = useState<BoothStatus>("connecting");
@@ -108,14 +155,20 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [previewedPhoto, setPreviewedPhoto] = useState<{ photo: string; index: number } | null>(null);
 
+  const hasUnsavedCollage = uploadBlob !== null && uploadStatus !== "ready";
+  useEffect(() => {
+    onUnsavedChange(hasUnsavedCollage);
+  }, [hasUnsavedCollage, onUnsavedChange]);
+
   // The mirror preference is read after mount to keep server and client HTML identical.
   useEffect(() => {
-    const storedMirror = window.localStorage.getItem(MIRROR_STORAGE_KEY);
+    // Set both ways: this also re-runs when returning from /setup with the previous state kept.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (storedMirror === "false") setMirrorPreview(false);
+    setMirrorPreview(window.localStorage.getItem(MIRROR_STORAGE_KEY) !== "false");
   }, []);
 
-  // Camera lifecycle: open on the capture stage, release on leaving it.
+  // Camera lifecycle: open on the capture stage, release on leaving it. Going to /setup only hides
+  // this page (state is kept), so the cleanup must also reset the state tied to the camera.
   useEffect(() => {
     if (stage !== "capture") return;
 
@@ -188,6 +241,9 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
       streamRef.current = null;
       displayLinkRef.current?.setStream(null);
       if (videoElement) videoElement.srcObject = null;
+      setCountdown(null);
+      setStatus("connecting");
+      setErrorMessage("");
     };
   }, [stage]);
 
@@ -273,13 +329,14 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
 
     const result = await uploadCollageRequest(
       blob,
-      { eventId, thumb: thumbBlobRef.current },
+      { eventId, thumb: thumbBlobRef.current, replaces: savedPathRef.current },
       () => requestId !== uploadRequestRef.current,
     );
     if (!result) return; // superseded by a newer session
 
     if (result.ok) {
       photoExpiresAtRef.current = result.expiresAt;
+      savedPathRef.current = result.sharePath;
       setApiSharePath(result.sharePath);
       setUploadStatus("ready");
       setUploadMessage("");
@@ -365,6 +422,11 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
       setErrorMessage("Preview kamera belum siap. Tunggu sebentar lalu coba lagi.");
       return;
     }
+    // An unplugged camera leaves its last frame in the video; do not save that as the photo.
+    if (streamRef.current?.getVideoTracks()[0]?.readyState !== "live") {
+      setErrorMessage("Koneksi kamera terputus. Sambungkan kembali dari setup kamera.");
+      return;
+    }
 
     const dataUrl = captureFrame(video);
     if (!dataUrl) {
@@ -424,12 +486,11 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
   }
 
   function returnToCaptureStage() {
-    setStatus("connecting");
     setErrorMessage("");
     setStage("capture");
   }
 
-  /** "Sesi foto berikutnya" on the review screen; asks first if this collage is not online yet. */
+  /** "Sesi foto berikutnya" or closing the QR modal; asks first if this collage is not online yet. */
   function startNextSession() {
     if (uploadStatus !== "ready") {
       const reason = uploadStatus === "uploading" ? "masih diunggah" : "belum tersimpan online";
@@ -450,6 +511,7 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
     const empty = createEmptyShots();
     photosRef.current = empty;
     currentShotRef.current = 0;
+    savedPathRef.current = "";
     setPhotos(empty);
     setCurrentShot(0);
     setIsRetakingShot(false);
@@ -459,6 +521,7 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
     returnToCaptureStage();
     setIsQrModalOpen(false);
     setPreviewedPhoto(null);
+    onSessionEnd();
   }
 
   // ---- Render ---------------------------------------------------------------------------
@@ -650,7 +713,7 @@ function CaptureBooth({ eventId, template }: { eventId: string; template: PhotoT
           canRefresh={apiSharePath !== ""}
           onRetryUpload={() => uploadBlob && void uploadCollage(uploadBlob)}
           onRefresh={() => void generateQrCode(apiSharePath)}
-          onClose={closeQrModal}
+          onClose={startNextSession}
         />
       )}
       {previewedPhoto && (

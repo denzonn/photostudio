@@ -1,5 +1,5 @@
 import type { PhotoTemplate, TemplateSlot } from "@/lib/templates/model";
-import { MAX_UPLOAD_BYTES } from "./constants";
+import { MAX_UPLOAD_BYTES, REQUEST_TIMEOUT_MS } from "./constants";
 
 const THUMB_WIDTH = 480;
 
@@ -8,8 +8,17 @@ function openImage(source: string): Promise<HTMLImageElement> {
     const image = new window.Image();
     // Uploaded frames live on Supabase Storage; without CORS the canvas could not be exported.
     image.crossOrigin = "anonymous";
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("Gambar tidak dapat dimuat."));
+    const fail = () => reject(new Error("Gambar tidak dapat dimuat."));
+    // A stalled frame download fires neither event and would leave the booth composing forever.
+    const timeout = window.setTimeout(fail, REQUEST_TIMEOUT_MS);
+    image.onload = () => {
+      window.clearTimeout(timeout);
+      resolve(image);
+    };
+    image.onerror = () => {
+      window.clearTimeout(timeout);
+      fail();
+    };
     image.src = source;
   });
 }

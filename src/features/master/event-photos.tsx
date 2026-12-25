@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GalleryPage, GalleryPhoto } from "@/lib/events/model";
 import { makeZip } from "./zip";
 
@@ -18,8 +18,24 @@ async function loadPage(eventId: string, before: string | null): Promise<Gallery
   return response.json();
 }
 
+/** Three tries: one network hiccup must not throw away hundreds of photos already downloaded. */
+async function fetchPhoto(slug: string): Promise<Blob | null> {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const response = await fetch(`/api/photos/${slug}/download`, { cache: "no-store" }).catch(() => null);
+    const blob = response?.ok ? await response.blob().catch(() => null) : null;
+    if (blob) return blob;
+    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+  }
+  return null;
+}
+
 /** /master: the event's photos with checkboxes; selected ones can be deleted permanently. */
-export default function EventPhotos({ eventId, onDeleted }: { eventId: string; onDeleted: () => void }) {
+export default function EventPhotos({ eventId, onDeleted, onZipping }: {
+  eventId: string;
+  onDeleted: () => void;
+  /** Lets the parent keep this event selected while its ZIP is being downloaded. */
+  onZipping: (zipping: boolean) => void;
+}) {
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -27,7 +43,11 @@ export default function EventPhotos({ eventId, onDeleted }: { eventId: string; o
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
+  const downloading = useRef(false);
+
+  // Also re-runs when returning from another master tab; a ZIP download keeps running meanwhile.
   useEffect(() => {
+    if (downloading.current) return;
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (cancelled) return;
@@ -56,6 +76,7 @@ export default function EventPhotos({ eventId, onDeleted }: { eventId: string; o
   async function loadMore() {
     if (!cursor) return;
     setState("busy");
+    setError("");
     try {
       const page = await loadPage(eventId, cursor);
       setPhotos((current) => [...current, ...page.photos]);
@@ -79,6 +100,8 @@ export default function EventPhotos({ eventId, onDeleted }: { eventId: string; o
 
   async function downloadAll() {
     if (state !== "ready") return;
+    downloading.current = true;
+    onZipping(true);
     setState("busy");
     setError("");
     setMessage("Mengumpulkan daftar foto…");
@@ -94,25 +117,30 @@ export default function EventPhotos({ eventId, onDeleted }: { eventId: string; o
       } while (before);
       if (all.length === 0) throw new Error("Belum ada foto untuk diunduh.");
 
-      const files: { name: string; data: Uint8Array<ArrayBuffer> }[] = new Array(all.length);
+      const files: { name: string; data: Blob }[] = new Array(all.length);
       let done = 0;
       let next = 0;
+      let failed = false;
       const worker = async () => {
-        while (next < all.length) {
+        while (!failed && next < all.length) {
           const index = next++;
           const photo = all[index];
-          const response = await fetch(`/api/photos/${photo.slug}/download`, { cache: "no-store" });
-          if (!response.ok) throw new Error(`Foto ke-${index + 1} gagal diunduh.`);
-          const blob = await response.blob();
+          const blob = await fetchPhoto(photo.slug);
+          if (failed) return; // Another worker already reported the error.
+          if (!blob) {
+            failed = true;
+            throw new Error(`Foto ke-${index + 1} gagal diunduh. Coba lagi.`);
+          }
           const extension = blob.type === "image/png" ? "png" : "jpg";
-          const stamp = photo.createdAt.replace(/[:.]/g, "-").slice(0, 19);
-          files[index] = { name: `${String(index + 1).padStart(3, "0")}_${stamp}.${extension}`, data: new Uint8Array(await blob.arrayBuffer()) };
+          // Local time, as shown under the photo ("sv-SE" formats as 2026-12-17 18:00:00).
+          const stamp = new Date(photo.createdAt).toLocaleString("sv-SE").replace(" ", "_").replace(/:/g, "-");
+          files[index] = { name: `${String(index + 1).padStart(3, "0")}_${stamp}.${extension}`, data: blob };
           setMessage(`Mengunduh foto ${++done}/${all.length}…`);
         }
       };
       await Promise.all(Array.from({ length: 4 }, worker));
 
-      const url = URL.createObjectURL(makeZip(files));
+      const url = URL.createObjectURL(await makeZip(files));
       const link = document.createElement("a");
       link.href = url;
       link.download = `${(first?.eventName || "event").replace(/[^\w-]+/g, "-")}-foto.zip`;
@@ -123,6 +151,8 @@ export default function EventPhotos({ eventId, onDeleted }: { eventId: string; o
       setMessage("");
       setError(reason instanceof Error ? reason.message : "Foto belum dapat diunduh.");
     } finally {
+      downloading.current = false;
+      onZipping(false);
       setState("ready");
     }
   }
@@ -189,7 +219,7 @@ export default function EventPhotos({ eventId, onDeleted }: { eventId: string; o
       </div>
 
       {state === "loading" && <p className="camera-help">Memuat foto…</p>}
-      {state !== "loading" && photos.length === 0 && !error && <p className="camera-help">Belum ada foto di event ini.</p>}
+      {state !== "loading" && photos.length === 0 && !cursor && !error && <p className="camera-help">Belum ada foto di event ini.</p>}
 
       <ul className="gallery-grid event-photos-grid">
         {photos.map((photo) => (
@@ -203,7 +233,16 @@ export default function EventPhotos({ eventId, onDeleted }: { eventId: string; o
                 aria-label={`Pilih foto ${new Date(photo.createdAt).toLocaleString("id-ID")}`}
               />
               {/* eslint-disable-next-line @next/next/no-img-element -- short-lived signed Storage URL */}
-              <img src={photo.thumbUrl} alt="" loading="lazy" />
+              <img
+                src={photo.thumbUrl}
+                alt=""
+                loading="lazy"
+                onError={({ currentTarget: image }) => {
+                  // Page open longer than the signed URL lives: /p/<slug> mints a fresh one (full-size collage).
+                  const fresh = `/p/${photo.slug}`;
+                  if (image.getAttribute("src") !== fresh) image.src = fresh;
+                }}
+              />
               <span className="event-photo-time">
                 {new Date(photo.createdAt).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" })}
               </span>

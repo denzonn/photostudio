@@ -21,10 +21,15 @@ export default function MasterShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [who, setWho] = useState<Who | null>(null);
 
+  // Checked again on every tab: this shell stays mounted, but the admin session lasts only 2 hours.
   useEffect(() => {
     let cancelled = false;
     fetch("/api/admin/session", { cache: "no-store" })
-      .then((response) => response.json())
+      .then((response) => {
+        // A 503 means "could not check", not "logged out": reloading would discard unsaved edits.
+        if (!response.ok) throw new Error("Session check failed.");
+        return response.json();
+      })
       .then((body: { authenticated?: boolean } & Partial<Who>) => {
         if (cancelled) return;
         if (!body.authenticated) return window.location.reload();
@@ -34,7 +39,7 @@ export default function MasterShell({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [pathname]);
 
   async function logout() {
     await fetch("/api/admin/session", { method: "DELETE" }).catch(() => undefined);

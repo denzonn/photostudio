@@ -44,7 +44,11 @@ export default function AdminsMaster() {
         if (!response.ok) throw new Error(await errorFrom(response));
         return (await response.json()) as { admins: Account[] };
       })
-      .then((body) => !cancelled && setAccounts(body.admins))
+      .then((body) => {
+        if (cancelled) return;
+        setAccounts(body.admins);
+        setError("");
+      })
       .catch((reason: Error) => !cancelled && setError(reason.message));
     return () => {
       cancelled = true;
@@ -73,25 +77,30 @@ export default function AdminsMaster() {
       if (!response.ok) throw new Error(await errorFrom(response));
       const body = (await response.json()) as { admins: Account[] };
       setAccounts(body.admins);
-      if (!target) setName("");
-      setPin("");
       setMessage(done);
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Akun belum dapat disimpan.");
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  function save(event: FormEvent) {
+  async function save(event: FormEvent) {
     event.preventDefault();
     if (!name.trim()) return setError("Nama wajib diisi.");
     if (selected) {
       if (pin && !PIN_PATTERN.test(pin)) return setError("PIN harus 6–12 angka.");
-      return send(selected, { name, ...(pin ? { pin } : {}) }, pin ? "Disimpan. Admin ini harus masuk lagi dengan PIN baru." : "Disimpan.");
+      const ok = await send(selected, { name, ...(pin ? { pin } : {}) }, pin ? "Disimpan. Admin ini harus masuk lagi dengan PIN baru." : "Disimpan.");
+      if (ok) setPin("");
+      return;
     }
     if (!PIN_PATTERN.test(pin)) return setError("PIN harus 6–12 angka.");
-    return send(null, { name, pin }, `Akun ${name.trim()} dibuat. Beri tahu PIN-nya ke orangnya.`);
+    if (await send(null, { name, pin }, `Akun ${name.trim()} dibuat. Beri tahu PIN-nya ke orangnya.`)) {
+      setName("");
+      setPin("");
+    }
   }
 
   function toggleActive(account: Account) {

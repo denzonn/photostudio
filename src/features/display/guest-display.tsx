@@ -19,7 +19,7 @@ export default function GuestDisplay() {
   const [photos, setPhotos] = useState<(string | null)[]>([]);
   const [status, setStatus] = useState<LinkStatus>("connecting");
   const [flashKey, setFlashKey] = useState(0);
-  const lastCountRef = useRef(0);
+  const lastPhotosRef = useRef<(string | null)[]>([]);
 
   // Connect, and reconnect whenever the link drops (operator reloaded, Wi-Fi hiccup, ...).
   useEffect(() => {
@@ -111,9 +111,9 @@ export default function GuestDisplay() {
 
   // Flash whenever a new photo lands.
   useEffect(() => {
-    const count = photos.filter(Boolean).length;
-    if (count > lastCountRef.current) setFlashKey((key) => key + 1);
-    lastCountRef.current = count;
+    const last = lastPhotosRef.current;
+    if (photos.some((photo, index) => photo && photo !== last[index])) setFlashKey((key) => key + 1);
+    lastPhotosRef.current = photos;
   }, [photos]);
 
   const review = state?.stage === "review";
@@ -163,7 +163,13 @@ export default function GuestDisplay() {
 
       {status === "live" && review && state && (
         <section className="guest-review">
-          <div className="guest-collage" style={{ aspectRatio: `${state.template.width} / ${state.template.height}` }}>
+          <div
+            className="guest-collage"
+            style={{
+              aspectRatio: `${state.template.width} / ${state.template.height}`,
+              width: `min(55vw, ${(90 * state.template.width) / state.template.height}vh)`,
+            }}
+          >
             {photos.map((photo, index) => (
               <div
                 key={index}
